@@ -457,6 +457,7 @@ name = "tinfoil-launcher"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "tempfile",
  "tinfoil-runtime",
  "windows-sys 0.61.2",
 ]

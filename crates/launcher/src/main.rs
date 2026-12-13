@@ -26,7 +26,12 @@ fn main() -> Result<()> {
         !bundle.is_service() || args.peek().is_none(),
         "service bundles take no arguments; configure the release through its environment"
     );
-    let mut command = bundle.command()?;
+    #[cfg(windows)]
+    let runtime_dir = tempfile::Builder::new().prefix("tinfoil-run-").tempdir()?;
+    let mut command = bundle.command(
+        #[cfg(windows)]
+        runtime_dir.path(),
+    )?;
     if !bundle.is_service() {
         // Let one interrupt terminate the CLI without Erlang's interactive BREAK menu.
         let mut flags = OsString::from("+B ");
@@ -39,6 +44,7 @@ fn main() -> Result<()> {
     #[cfg(windows)]
     {
         let status = windows::run(&mut command)?;
+        drop(runtime_dir);
         std::process::exit(status.code().unwrap_or(1));
     }
 }

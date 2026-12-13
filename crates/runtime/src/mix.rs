@@ -44,7 +44,12 @@ pub fn validate_entry(entry: &str) -> Result<()> {
     parse(entry).map(|_| ())
 }
 
-pub(super) fn command(root: &Path, name: &str, entry: &str) -> Result<Command> {
+pub(super) fn command(
+    root: &Path,
+    name: &str,
+    entry: &str,
+    #[cfg(windows)] runtime_dir: &Path,
+) -> Result<Command> {
     // Only validated identifiers enter the expression. The release script passes
     // user arguments separately after -- so Elixir sees them in System.argv().
     let expression = match parse(entry)? {
@@ -65,7 +70,7 @@ pub(super) fn command(root: &Path, name: &str, entry: &str) -> Result<Command> {
         Ok(cmd)
     }
     #[cfg(windows)]
-    windows_command(root, name, &expression)
+    windows_command(root, name, &expression, runtime_dir)
 }
 
 pub(crate) fn release_script(root: &Path, name: &str) -> std::path::PathBuf {
@@ -95,7 +100,12 @@ pub fn check_release_script(root: &Path, name: &str) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn windows_command(root: &Path, name: &str, expression: &str) -> Result<Command> {
+fn windows_command(
+    root: &Path,
+    name: &str,
+    expression: &str,
+    runtime_dir: &Path,
+) -> Result<Command> {
     use std::fs;
 
     let data = fs::read_to_string(root.join("releases/start_erl.data"))?;
@@ -113,9 +123,21 @@ fn windows_command(root: &Path, name: &str, expression: &str) -> Result<Command>
         );
     }
     let release = root.join("releases").join(version);
+    let mut config = std::env::var_os("RELEASE_SYS_CONFIG")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| release.join("sys"));
+    let mut filename = config.as_os_str().to_os_string();
+    filename.push(".config");
+    let data = fs::read(filename).context("read release sys.config")?;
+    let marker = b"RUNTIME_CONFIG=true";
+    if data.windows(marker.len()).any(|bytes| bytes == marker) {
+        config = runtime_dir.join("sys");
+        fs::write(config.with_extension("config"), data)?;
+    }
     let mut command = Command::new(root.join(format!("erts-{erts}/bin/erl.exe")));
     command
         .env("RELEASE_ROOT", root)
+        .env("RELEASE_SYS_CONFIG", &config)
         .env("RELEASE_NAME", name)
         .env("RELEASE_VSN", version)
         .env("RELEASE_COMMAND", "eval")
@@ -126,7 +148,7 @@ fn windows_command(root: &Path, name: &str, expression: &str) -> Result<Command>
         .args(["-boot_var", "RELEASE_LIB"])
         .arg(root.join("lib"))
         .arg("-config")
-        .arg(release.join("sys"))
+        .arg(config)
         .arg("-args_file")
         .arg(release.join("vm.args"))
         .args([

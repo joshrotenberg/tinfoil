@@ -126,9 +126,20 @@ impl Launch {
         Ok(launch)
     }
 
-    fn command(&self, root: &Path, name: &str) -> Result<Command> {
+    fn command(
+        &self,
+        root: &Path,
+        name: &str,
+        #[cfg(windows)] runtime_dir: &Path,
+    ) -> Result<Command> {
         match self {
-            Self::MixEval(entry) => mix::command(root, name, entry),
+            Self::MixEval(entry) => mix::command(
+                root,
+                name,
+                entry,
+                #[cfg(windows)]
+                runtime_dir,
+            ),
             Self::MixStart | Self::RelxForeground => {
                 let mut cmd = Command::new(root.join("bin").join(name));
                 cmd.arg(self.entry());
@@ -219,9 +230,14 @@ impl Bundle {
     }
 
     /// Prepare the release, leaving argv, I/O and process ownership to the caller.
-    pub fn command(&self) -> Result<Command> {
+    pub fn command(&self, #[cfg(windows)] runtime_dir: &Path) -> Result<Command> {
         let root = cache::materialize(&self.archive, &self.digest, &self.name)?;
-        self.launch.command(&root, &self.name)
+        self.launch.command(
+            &root,
+            &self.name,
+            #[cfg(windows)]
+            runtime_dir,
+        )
     }
 }
 
