@@ -1,7 +1,7 @@
 //! The v1 bundle uses Mix release scripts and Elixir eval expressions.
 //! New release formats need an explicit launch protocol before they can run.
 use super::valid_app;
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::{path::Path, process::Command};
 
 enum Entry<'a> {
@@ -56,11 +56,89 @@ pub(super) fn command(root: &Path, name: &str, entry: &str) -> Result<Command> {
             "{{:ok, _}} = Application.ensure_all_started(:{app})\n{module}.main(System.argv())"
         ),
     };
-    let mut cmd = Command::new(root.join("bin").join(name));
-    cmd.env("RELEASE_DISTRIBUTION", "none")
-        .arg("eval")
-        .arg(expression);
-    Ok(cmd)
+    #[cfg(unix)]
+    {
+        let mut cmd = Command::new(release_script(root, name));
+        cmd.env("RELEASE_DISTRIBUTION", "none")
+            .arg("eval")
+            .arg(expression);
+        Ok(cmd)
+    }
+    #[cfg(windows)]
+    windows_command(root, name, &expression)
+}
+
+pub(crate) fn release_script(root: &Path, name: &str) -> std::path::PathBuf {
+    let bin = root.join("bin");
+    #[cfg(unix)]
+    return bin.join(name);
+    #[cfg(windows)]
+    return bin.join(format!("{name}.bat"));
+}
+
+pub fn check_release_script(root: &Path, name: &str) -> Result<()> {
+    let path = release_script(root, name);
+    let metadata = path
+        .symlink_metadata()
+        .with_context(|| format!("read {}", path.display()))?;
+    ensure!(metadata.is_file(), "expected {}", path.display());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        ensure!(
+            metadata.permissions().mode() & 0o100 != 0,
+            "expected executable {}",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn windows_command(root: &Path, name: &str, expression: &str) -> Result<Command> {
+    use std::fs;
+
+    let data = fs::read_to_string(root.join("releases/start_erl.data"))?;
+    let mut versions = data.split_whitespace();
+    let erts = versions.next().context("missing ERTS version")?;
+    let version = versions.next().context("missing release version")?;
+    for field in [erts, version] {
+        ensure!(
+            field != "."
+                && field != ".."
+                && field
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b".-_+".contains(&byte)),
+            "invalid release version {field:?}"
+        );
+    }
+    let release = root.join("releases").join(version);
+    let mut command = Command::new(root.join(format!("erts-{erts}/bin/erl.exe")));
+    command
+        .env("RELEASE_ROOT", root)
+        .env("RELEASE_NAME", name)
+        .env("RELEASE_VSN", version)
+        .env("RELEASE_COMMAND", "eval")
+        .env("RELEASE_DISTRIBUTION", "none")
+        .arg("-noshell")
+        .arg("-boot")
+        .arg(release.join("start_clean"))
+        .args(["-boot_var", "RELEASE_LIB"])
+        .arg(root.join("lib"))
+        .arg("-config")
+        .arg(release.join("sys"))
+        .arg("-args_file")
+        .arg(release.join("vm.args"))
+        .args([
+            "-s",
+            "elixir",
+            "start_cli",
+            "-extra",
+            "-e",
+            expression,
+            "--",
+        ]);
+    Ok(command)
 }
 
 #[cfg(test)]

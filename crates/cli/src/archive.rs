@@ -2,10 +2,13 @@
 use anyhow::{Context, Result, ensure};
 use flate2::read::MultiGzDecoder;
 use std::ffi::OsStr;
+#[cfg(unix)]
 use std::io::Read;
+#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::{fs, io};
+use tinfoil_runtime::check_archive_path;
 
 pub(super) fn unpack(input: &Path, stage: &Path) -> Result<PathBuf> {
     let filename = input.as_os_str().as_encoded_bytes();
@@ -18,11 +21,12 @@ pub(super) fn unpack(input: &Path, stage: &Path) -> Result<PathBuf> {
     let mut archive = tar::Archive::new(MultiGzDecoder::new(fs::File::open(input)?));
     archive.set_overwrite(false);
     archive.set_mask(0o022);
+    #[cfg(unix)]
     let mut sidecars = Vec::new();
     for entry in archive.entries()? {
         let mut entry = entry?;
         let path = entry.path()?;
-        validate_entry_path(&path)?;
+        check_archive_path(&path)?;
         let kind = entry.header().entry_type();
         if kind.is_dir() {
             // Some tar writers list read-only directories before their children.
@@ -33,8 +37,12 @@ pub(super) fn unpack(input: &Path, stage: &Path) -> Result<PathBuf> {
                 kind.is_file(),
                 "unsupported link or special file in release archive: {path:?}"
             );
-            let name = path.file_name().context("empty release file path")?;
-            if name.as_encoded_bytes().starts_with(b"._") {
+            ensure!(path.file_name().is_some(), "empty release file path");
+            #[cfg(unix)]
+            if path
+                .file_name()
+                .is_some_and(|name| name.as_bytes().starts_with(b"._"))
+            {
                 sidecars.push(contents.join(path));
             }
             ensure!(entry.unpack_in(&contents)?, "unsafe release archive path");
@@ -42,6 +50,7 @@ pub(super) fn unpack(input: &Path, stage: &Path) -> Result<PathBuf> {
     }
     // Tar iteration can end before the decoder has checked the gzip trailer.
     io::copy(&mut archive.into_inner(), &mut io::sink())?;
+    #[cfg(unix)]
     for path in sidecars {
         remove_appledouble(&path)?;
     }
@@ -58,6 +67,7 @@ pub(super) fn unpack(input: &Path, stage: &Path) -> Result<PathBuf> {
 // macOS tar stores extended attributes in ._ entries alongside their files.
 // An application can also ship ordinary ._ files, so check the AppleDouble v2
 // signature, sibling and entry offsets before dropping a sidecar.
+#[cfg(unix)]
 fn remove_appledouble(path: &Path) -> io::Result<()> {
     let Some(sibling) = path
         .file_name()
@@ -93,15 +103,6 @@ fn remove_appledouble(path: &Path) -> io::Result<()> {
         }
     }
     fs::remove_file(path)
-}
-
-fn validate_entry_path(path: &Path) -> Result<()> {
-    ensure!(
-        path.components()
-            .all(|p| matches!(p, Component::Normal(_) | Component::CurDir)),
-        "unsafe release archive path {path:?}"
-    );
-    Ok(())
 }
 
 fn release_root(contents: PathBuf) -> Result<PathBuf> {
@@ -159,6 +160,7 @@ fn manifest_name(root: &Path) -> Result<String> {
 mod tests {
     use super::*;
     use flate2::{Compression, write::GzEncoder};
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use tar::{Builder, EntryType, Header};
 
@@ -192,12 +194,13 @@ mod tests {
 
     #[test]
     fn archive_entries_must_stay_relative_to_the_release() {
-        assert!(validate_entry_path(Path::new("./bin/demo")).is_ok());
+        assert!(check_archive_path(Path::new("./bin/demo")).is_ok());
         for path in ["/bin/demo", "../bin/demo", "bin/../demo"] {
-            assert!(validate_entry_path(Path::new(path)).is_err(), "{path}");
+            assert!(check_archive_path(Path::new(path)).is_err(), "{path}");
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn discards_mac_metadata_but_preserves_application_dot_underscore_files() -> Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -241,6 +244,7 @@ mod tests {
             assert_eq!(root.file_name().unwrap(), "demo");
             let launcher = root.join("bin/demo");
             assert_eq!(fs::read(&launcher)?, b"launcher");
+            #[cfg(unix)]
             assert_ne!(launcher.metadata()?.permissions().mode() & 0o100, 0);
         }
         Ok(())

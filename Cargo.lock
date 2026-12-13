@@ -458,6 +458,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "tinfoil-runtime",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

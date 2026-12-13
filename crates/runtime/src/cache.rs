@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, ensure};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
 pub(crate) fn materialize(archive: &[u8], digest: &[u8; 32], name: &str) -> Result<PathBuf> {
@@ -14,6 +15,11 @@ pub(crate) fn materialize(archive: &[u8], digest: &[u8; 32], name: &str) -> Resu
         #[cfg(target_os = "macos")]
         None => PathBuf::from(env::var_os("HOME").context("set HOME or TINFOIL_CACHE_DIR")?)
             .join("Library/Caches/tinfoil-spike"),
+        #[cfg(windows)]
+        None => PathBuf::from(
+            env::var_os("LOCALAPPDATA").context("set LOCALAPPDATA or TINFOIL_CACHE_DIR")?,
+        )
+        .join("tinfoil"),
     };
     install(&cache, archive, digest, name).with_context(|| format!("cache {}", cache.display()))
 }
@@ -31,13 +37,16 @@ fn linux_cache(xdg: Option<PathBuf>, home: Option<PathBuf>) -> Result<PathBuf> {
 }
 
 fn install(cache: &Path, archive: &[u8], digest: &[u8; 32], name: &str) -> Result<PathBuf> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(cache)?;
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(cache)?;
     let meta = cache.symlink_metadata()?;
+    ensure!(meta.is_dir(), "expected a private cache directory");
+    #[cfg(unix)]
     ensure!(
-        meta.is_dir() && meta.permissions().mode() & 0o022 == 0,
+        meta.permissions().mode() & 0o022 == 0,
         "expected a private cache directory"
     );
     let key: String = digest.iter().map(|b| format!("{b:02x}")).collect();
@@ -56,9 +65,10 @@ fn install(cache: &Path, archive: &[u8], digest: &[u8; 32], name: &str) -> Resul
     }
 
     // Concurrent cold starts may unpack twice. Only a complete tree becomes visible.
-    let stage = tempfile::Builder::new()
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in(cache)?;
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(fs::Permissions::from_mode(0o700));
+    let stage = builder.prefix("stage-").tempdir_in(cache)?;
     unpack(archive, stage.path())?;
     fs::File::create_new(stage.path().join(".tinfoil-ready"))?;
     ready(stage.path().to_owned(), name)?;
@@ -67,8 +77,10 @@ fn install(cache: &Path, archive: &[u8], digest: &[u8; 32], name: &str) -> Resul
         Err(err)
             if matches!(
                 err.kind(),
-                io::ErrorKind::AlreadyExists | io::ErrorKind::DirectoryNotEmpty
-            ) =>
+                io::ErrorKind::AlreadyExists
+                    | io::ErrorKind::DirectoryNotEmpty
+                    | io::ErrorKind::PermissionDenied
+            ) && root.exists() =>
         {
             ready(root, name)
         }
@@ -85,11 +97,7 @@ fn ready(root: PathBuf, name: &str) -> Result<PathBuf> {
         "invalid cached release {}",
         root.display()
     );
-    let script = bin.join(name).symlink_metadata()?;
-    ensure!(
-        script.is_file() && script.permissions().mode() & 0o100 != 0,
-        "expected executable bin/{name}"
-    );
+    super::mix::check_release_script(&root, name)?;
     Ok(root)
 }
 
@@ -105,14 +113,7 @@ fn unpack(bytes: &[u8], stage: &Path) -> Result<()> {
             "unsupported release entry {:?}",
             entry.path()?
         );
-        ensure!(
-            entry
-                .path()?
-                .components()
-                .all(|p| matches!(p, Component::Normal(_) | Component::CurDir)),
-            "unsafe release path {:?}",
-            entry.path()?
-        );
+        super::check_archive_path(&entry.path()?)?;
         ensure!(
             entry.unpack_in(stage)?,
             "release path escapes staging directory"
@@ -149,8 +150,12 @@ mod tests {
         header.set_entry_type(kind);
         header.set_mode(0o755);
         header.set_size(0);
-        tar.append_data(&mut header, "./bin/demo", io::empty())
-            .unwrap();
+        tar.append_data(
+            &mut header,
+            super::super::mix::release_script(Path::new("."), "demo"),
+            io::empty(),
+        )
+        .unwrap();
         zstd::encode_all(tar.into_inner().unwrap().as_slice(), 1).unwrap()
     }
 
@@ -179,7 +184,10 @@ mod tests {
         fs::create_dir(&root).unwrap();
         assert!(run(tar::EntryType::Regular).is_err());
         fs::remove_dir(&root).unwrap();
-        std::os::unix::fs::symlink(parent.path(), &root).unwrap();
-        assert!(run(tar::EntryType::Regular).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(parent.path(), &root).unwrap();
+            assert!(run(tar::EntryType::Regular).is_err());
+        }
     }
 }

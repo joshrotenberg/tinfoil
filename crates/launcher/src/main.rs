@@ -1,4 +1,9 @@
-use std::{env, ffi::OsString, os::unix::process::CommandExt};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
+use std::{env, ffi::OsString};
+
+#[cfg(windows)]
+mod windows;
 
 use anyhow::{Result, ensure};
 use tinfoil_runtime::Bundle;
@@ -7,11 +12,12 @@ use tinfoil_runtime::Bundle;
 #[used]
 #[cfg_attr(target_os = "macos", unsafe(link_section = "__TEXT,__tfhost_v3"))]
 #[cfg_attr(target_os = "linux", unsafe(link_section = ".tinfoil.v3"))]
+#[cfg_attr(windows, unsafe(link_section = ".tfhost"))]
 static TINFOIL_LAUNCHER: u8 = 1;
 
 fn main() -> Result<()> {
     // Keep the marker live when the ELF linker discards unused sections.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     std::hint::black_box(&TINFOIL_LAUNCHER);
     let executable = env::current_exe()?;
     let bundle = Bundle::open(&executable)?;
@@ -27,9 +33,12 @@ fn main() -> Result<()> {
         flags.push(env::var_os("ERL_AFLAGS").unwrap_or_default());
         command.env("ERL_AFLAGS", flags);
     }
-    Err(command
-        .env("TINFOIL_BIN_PATH", executable)
-        .args(args)
-        .exec()
-        .into())
+    command.env("TINFOIL_BIN_PATH", executable).args(args);
+    #[cfg(unix)]
+    return Err(command.exec().into());
+    #[cfg(windows)]
+    {
+        let status = windows::run(&mut command)?;
+        std::process::exit(status.code().unwrap_or(1));
+    }
 }

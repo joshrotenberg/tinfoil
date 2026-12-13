@@ -5,6 +5,7 @@ use super::{
 };
 use anyhow::{Context, Result, ensure};
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
@@ -33,10 +34,10 @@ pub(super) fn existing(
             metadata.is_file(),
             "expected a release directory or tarball"
         );
-        stage = tempfile::Builder::new()
-            .prefix("tinfoil-pack-")
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir()?;
+        let mut builder = tempfile::Builder::new();
+        #[cfg(unix)]
+        builder.permissions(fs::Permissions::from_mode(0o700));
+        stage = builder.prefix("tinfoil-pack-").tempdir()?;
         super::archive::unpack(input, stage.path())
             .with_context(|| format!("unpack release {}", input.display()))?
     };
@@ -100,22 +101,26 @@ fn pack(
     Assembly { root, launch }: Assembly,
     output: &Path,
     options: &PackageOptions,
-    source: Source,
+    #[cfg_attr(windows, allow(unused_variables))] source: Source,
 ) -> Result<()> {
     let name = release_name(&root)?;
-    let host = std::env::current_exe()?.with_file_name("tinfoil-launcher");
-    let script = root.join("bin").join(name);
-    ensure!(
-        script.is_file() && script.metadata()?.permissions().mode() & 0o100 != 0,
-        "expected executable {}",
-        script.display()
-    );
+    let host = std::env::current_exe()?
+        .with_file_name(format!("tinfoil-launcher{}", std::env::consts::EXE_SUFFIX));
+    tinfoil_runtime::mix::check_release_script(&root, name)?;
+    #[cfg(windows)]
+    tinfoil_native::check_launcher(&host)?;
     ensure!(
         fs::read_dir(&root)?.flatten().any(|e| e
             .file_name()
             .to_string_lossy()
             .starts_with("erts-")
-            && e.path().join("bin/beam.smp").is_file()),
+            && e.path()
+                .join(if cfg!(windows) {
+                    "bin/erl.exe"
+                } else {
+                    "bin/beam.smp"
+                })
+                .is_file()),
         "release must include ERTS"
     );
     let parent = output
@@ -183,6 +188,7 @@ fn pack(
     // Only mutate the staged copy. Verify the complete bundle before publication.
     let path = stage.path().join("launcher");
     fs::copy(&host, &path).with_context(|| format!("copy launcher {}", host.display()))?;
+    #[cfg(unix)]
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
     #[cfg(target_os = "macos")]
     codesign(&path, &["--remove-signature"])?;

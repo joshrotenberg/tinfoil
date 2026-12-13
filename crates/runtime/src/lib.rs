@@ -6,6 +6,9 @@ mod executable;
 #[cfg(target_os = "macos")]
 #[path = "macho.rs"]
 mod executable;
+#[cfg(windows)]
+#[path = "pe.rs"]
+mod executable;
 pub mod mix;
 
 use anyhow::{Context, Result, ensure};
@@ -18,6 +21,58 @@ const TRAILER: usize = 32 + 8 + MAGIC.len();
 pub fn valid_app(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_lowercase())
         && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
+/// Accept only ordinary relative paths from an archive.
+pub fn check_archive_path(path: &Path) -> Result<()> {
+    use std::path::Component;
+
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::Normal(name) => {
+                #[cfg(windows)]
+                {
+                    let name = name.to_str().context("invalid Windows archive filename")?;
+                    let device = name
+                        .split('.')
+                        .next()
+                        .unwrap()
+                        .trim_end()
+                        .to_ascii_uppercase();
+                    ensure!(
+                        !name.ends_with(['.', ' '])
+                            && !name.contains([':', '<', '>', '"', '|', '?', '*', '\\'])
+                            && !name.chars().any(char::is_control)
+                            && !matches!(device.as_str(), "AUX" | "CON" | "NUL" | "PRN")
+                            && !["COM", "LPT"].iter().any(|prefix| {
+                                device.strip_prefix(prefix).is_some_and(|port| {
+                                    matches!(
+                                        port,
+                                        "1" | "2"
+                                            | "3"
+                                            | "4"
+                                            | "5"
+                                            | "6"
+                                            | "7"
+                                            | "8"
+                                            | "9"
+                                            | "¹"
+                                            | "²"
+                                            | "³"
+                                    )
+                                })
+                            }),
+                        "unsupported Windows archive path {path:?}"
+                    );
+                }
+                #[cfg(unix)]
+                let _ = name;
+            }
+            _ => anyhow::bail!("unsafe release archive path {path:?}"),
+        }
+    }
+    Ok(())
 }
 
 /// Adapters select a known launch protocol. Bundle metadata can never supply
@@ -46,6 +101,11 @@ impl Launch {
     }
 
     fn validate(&self) -> Result<()> {
+        #[cfg(windows)]
+        ensure!(
+            matches!(self, Self::MixEval(_)),
+            "Windows supports Mix CLI bundles"
+        );
         match self {
             Self::MixEval(entry) => mix::validate_entry(entry),
             Self::MixStart | Self::RelxForeground => Ok(()),
@@ -110,7 +170,7 @@ impl Bundle {
             "missing Tinfoil v1 trailer"
         );
         let (prefix, trailer) = data.split_at(data.len() - TRAILER);
-        let len = usize::from_le_bytes(trailer[32..40].try_into()?);
+        let len = usize::try_from(u64::from_le_bytes(trailer[32..40].try_into()?))?;
         let start = prefix
             .len()
             .checked_sub(len)
@@ -183,6 +243,7 @@ mod tests {
         assert!(Launch::decode("Bad\nName").is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn service_protocols_select_only_the_fixed_foreground_command() -> Result<()> {
         for (protocol, mode) in [("mix-start", "start"), ("relx-foreground", "foreground")] {

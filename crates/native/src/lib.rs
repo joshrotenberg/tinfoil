@@ -19,7 +19,13 @@ mod linux;
 ))]
 pub use linux::{Plan, check_launcher};
 
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod windows;
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub use windows::{Plan, check_launcher};
+
 #[cfg(not(any(
+    all(windows, target_arch = "x86_64"),
     target_os = "macos",
     all(
         target_os = "linux",
@@ -27,7 +33,7 @@ pub use linux::{Plan, check_launcher};
         any(target_arch = "x86_64", target_arch = "aarch64")
     )
 )))]
-compile_error!("Tinfoil supports macOS and Linux with glibc on x86_64 and arm64");
+compile_error!("unsupported packaging target");
 
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
