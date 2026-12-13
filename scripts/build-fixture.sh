@@ -1,18 +1,18 @@
 #!/bin/bash
-# Called from each Mix project root. Only the chosen bundle goes to dist/.
+# Arguments after the tool and output are the packaging command and its inputs.
 set -euo pipefail
 tool=$1
 output=$2
 shift 2
 if [[ $(uname -s) != Linux ]]; then
-  exec "$tool" build "$@" -o "$output"
+  exec "$tool" "$@" -o "$output"
 fi
 
 # Keep the control and experiment on the same runner with the same OTP and deps.
 work=$(mktemp -d /tmp/tinfoil-size.XXXXXXXX)
 trap 'rm -r "$work"' EXIT
-"$tool" build "$@" -o "$work/control"
-"$tool" build "$@" --strip-debug -o "$output"
+"$tool" "$@" -o "$work/control"
+"$tool" "$@" --strip-debug -o "$output"
 # Inspect the actual runtime from each executable in an isolated cache.
 args=()
 if [[ ${output##*/} == hexpm_mcp ]]; then args=(--version); fi

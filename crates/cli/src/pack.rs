@@ -17,12 +17,29 @@ enum Source {
 }
 
 pub(super) fn existing(
-    root: &Path,
+    input: &Path,
     output: &Path,
     service: Option<Service>,
     options: &PackageOptions,
 ) -> Result<()> {
-    let root = root.canonicalize().context("locate release directory")?;
+    let metadata = input
+        .metadata()
+        .with_context(|| format!("locate release {}", input.display()))?;
+    let stage;
+    let root = if metadata.is_dir() {
+        input.canonicalize()?
+    } else {
+        ensure!(
+            metadata.is_file(),
+            "expected a release directory or tarball"
+        );
+        stage = tempfile::Builder::new()
+            .prefix("tinfoil-pack-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()?;
+        super::archive::unpack(input, stage.path())
+            .with_context(|| format!("unpack release {}", input.display()))?
+    };
     let name = release_name(&root)?;
     let launch = match service {
         Some(Service::Mix) => Launch::MixStart,

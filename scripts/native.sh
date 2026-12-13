@@ -68,7 +68,7 @@ else
     exit 1
   fi
 fi
-(cd examples/exqlite && "$build_fixture" "$tool" "$out/exqlite_demo" --no-deps-get "${flags[@]}")
+(cd examples/exqlite && "$build_fixture" "$tool" "$out/exqlite_demo" build --no-deps-get "${flags[@]}")
 run_bundle exqlite_demo 'exqlite rows=2 sum=42'
 
 # Check the two ELF imports independently of Tinfoil's inspector.
@@ -101,7 +101,7 @@ else
   grep -F 'outside allowed roots' "$work/error"
   [[ ! -e "$work/unapproved" ]]
 fi
-(cd examples/rustler && TINFOIL_FIXTURE_LIBS="$libs" "$build_fixture" "$tool" "$out/rustler_demo" \
+(cd examples/rustler && TINFOIL_FIXTURE_LIBS="$libs" "$build_fixture" "$tool" "$out/rustler_demo" build \
     --no-deps-get --allow "$libs" "${flags[@]}")
 "$tool" native inspect "$rust" > "$work/rust-plan-after"
 cmp "$work/rust-plan" "$work/rust-plan-after"

@@ -4,29 +4,29 @@ Tinfoil packages an assembled BEAM release as one executable for Apple Silicon o
 
 ## Quick start
 
-Give `pack` the **unpacked release directory**, named after the release. For example, `_build/prod/rel/demo` contains the executable `bin/demo` and the runtime `erts-*/bin/beam.smp`. If your build produces a tarball, extract it first. Use a release assembled with regular files and directories. Install the matching `tinfoil` and `tinfoil-launcher` binaries side by side. [Build the tools from source](#try-the-included-demo)
+Give `pack` a **release tarball** (`.tar.gz` or `.tgz`) or an **assembled release directory**. The release must include its startup script and ERTS for the machine that will run it. Install the matching `tinfoil` and `tinfoil-launcher` binaries side by side on a packaging machine for that platform. [Build the tools from source](#try-the-included-demo)
 
-For a CLI whose entry point is `Demo.CLI.main/1`, create an output directory outside the release and run the packer.
+For example, a Mix release configured with `steps: [:assemble, :tar]` produces a tarball you can pass directly to the packer. For a CLI whose entry point is `Demo.CLI.main/1`, run
 
 ```sh
 mkdir -p dist
-tinfoil pack _build/prod/rel/demo --entry Demo.CLI -o dist/demo
+tinfoil pack _build/prod/demo-0.1.0.tar.gz --entry Demo.CLI -o dist/demo
 ./dist/demo echo hello
 ```
 
-The demo prints `arg=hello`. Substitute your own release path, module and arguments. Use `tinfoil inspect dist/demo` to verify the payload digest and entry point. Copy `dist/demo` to a compatible machine. On first launch it extracts the runtime and application to a private cache.
+For directory input, pass `_build/prod/rel/demo` in place of the tarball. The demo prints `arg=hello`. Use `tinfoil inspect dist/demo` to verify the payload digest and entry point. Copy `dist/demo` to a compatible machine. On first launch it extracts the runtime and application to a private cache.
 
 For a Mix release, choose the launch option that fits the application.
 
 | How your app runs | Option for `pack` |
 | --- | --- |
 | An Elixir CLI reads arguments and exits | `--entry Module` calls `Module.main/1` with the arguments. |
-| An OTP app manages the VM’s lifetime | `--application APP` starts the app and its dependencies and waits for VM shutdown. Omitting launch options uses this mode and requires an OTP app named after the release directory. |
+| An OTP app manages the VM’s lifetime | `--application APP` starts the app and its dependencies and waits for VM shutdown. Omitting launch options selects the OTP app with the release name. |
 | A service boots the full release | `--service mix` invokes the release’s foreground startup script. |
 
 For a Relx release, use `--service relx` to boot via its extended foreground launcher. [Service examples](#wrap-a-long-running-service)
 
-For native dependencies, `tinfoil native inspect RELEASE` lists planned copies and edits. Pass `--allow DIR` for each external library directory you approve. For example, a macOS release using Homebrew OpenSSL 4 may need `--allow "$(brew --prefix openssl@4)"`. Packaging uses the Xcode command line tools on macOS and `patchelf` for ELF relocation on Linux. [Native dependency handling](#inspect-and-repair-native-dependencies)
+For native dependencies, `tinfoil native inspect RELEASE_DIR` lists planned copies and edits for an unpacked release. Pass `--allow DIR` to `pack` for each external library directory you approve. For example, a macOS release using Homebrew OpenSSL 4 may need `--allow "$(brew --prefix openssl@4)"`. Packaging uses the Xcode command line tools on macOS and `patchelf` for ELF relocation on Linux. [Native dependency handling](#inspect-and-repair-native-dependencies)
 
 ### Try the included demo
 
@@ -37,9 +37,10 @@ cargo build --release --locked --workspace
 export PATH="$PWD/target/release:$PATH"
 cd examples/demo
 MIX_ENV=prod mix release --overwrite
+mkdir -p dist
+tinfoil pack _build/prod/rel/demo --entry Demo.CLI -o dist/demo
+./dist/demo echo hello
 ```
-
-Run the quick-start commands above from `examples/demo`.
 
 ## Wrap a long-running service
 
@@ -95,12 +96,12 @@ Build the test server from a local clone of [hexpm-mcp](https://github.com/joshr
 ./scripts/hexpm.sh "$HOME/Code/github.com/joshrotenberg/hexpm-mcp"
 ./dist/hexpm_mcp --version
 ./scripts/check_hexpm.py ./dist/hexpm_mcp --transport stdio
-mcp-repl -e 'call info {"name":"tinfoil"}' -- "$PWD/dist/hexpm_mcp"
+mcp-repl -e 'call info {"name":"tinfoil"}' -- "$PWD/dist/hexpm_mcp" --transport stdio
 ```
 
-[The build script](scripts/hexpm.sh) verifies the tag, exports a temporary source tree and adds [one Elixir entry module](examples/hexpm/entry.ex) to that copy. Version 0.3.10 normally selects stdio and finds the installer path through Burrito. The module supplies these defaults through ordinary arguments. The original checkout, Mix configuration and lockfile stay untouched. The script also exercises the default OTP entry with explicit `--transport stdio`.
+[The fixture](scripts/hexpm.sh) verifies the tag and asks Mix to produce `hexpm_mcp-0.3.10.tar.gz` from the tagged application. It passes that tarball directly to `tinfoil pack` to produce `dist/hexpm_mcp`. The executable starts the upstream OTP app, which takes `--transport stdio` when used as an MCP subprocess. A separate test release adds [an Elixir entry module](examples/hexpm/entry.ex) to exercise standalone stdio defaults and installer behavior.
 
-The test uses Python 3 and OTP 29. On macOS, the build includes OTP’s Homebrew OpenSSL 4 dependency. The lower-level repair tests supply the installation prefix explicitly. On Ubuntu the application uses the system OpenSSL 3 library. Use `HEXPM_LIVE=1` to include the live lookup and inspect loaded libraries. Installer checks use `init --dry-run` and leave host configuration alone.
+The test uses Python 3 and OTP 29. On macOS, the fixture passes the Homebrew OpenSSL 4 prefix to `pack --allow` so the bundle includes the library and its provider. On Ubuntu the application uses the system OpenSSL 3 library. Use `HEXPM_LIVE=1` to include the live lookup and inspect loaded libraries. Installer checks use `init --dry-run`.
 
 ## Inspect and repair native dependencies
 

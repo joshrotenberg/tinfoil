@@ -68,4 +68,4 @@ check_nif exqlite_demo 'exqlite rows=2 sum=42'
 check_nif rustler_demo 'rustler=42'
 # On macOS, keep the observer outside the sandbox to inspect the BEAM process.
 run_clean hexpm_mcp HEXPM_LIVE=1 HEXPM_MCP_PORT=-1 /usr/bin/python3 ./check_hexpm.py \
-  "${sandbox[@]}" ./hexpm_mcp
+  "${sandbox[@]}" ./hexpm_mcp --transport stdio

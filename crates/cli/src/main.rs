@@ -1,3 +1,4 @@
+mod archive;
 mod build;
 mod pack;
 
@@ -37,8 +38,9 @@ enum Action {
         #[command(flatten)]
         options: PackageOptions,
     },
-    /// Pack an ERTS-inclusive release with the stock launcher.
+    /// Pack an ERTS-inclusive release directory or gzip tarball with the stock launcher.
     Pack {
+        /// Assembled release directory or release tarball (.tar.gz or .tgz).
         release: PathBuf,
         /// Run the release's normal foreground boot command.
         #[arg(long, value_enum, conflicts_with_all = ["entry", "application"])]

@@ -36,7 +36,7 @@ jobs:
         run: ./scripts/smoke.sh
       - name: Build from fresh Mix project roots
         run: ./scripts/build.sh
-      - name: Bundle hexpm-mcp with Homebrew OpenSSL
+      - name: Pack the hexpm-mcp Mix release tarball with Homebrew OpenSSL
         run: |
           repo="$RUNNER_TEMP/hexpm-mcp"
           git clone --depth 1 --branch v0.3.10 https://github.com/joshrotenberg/hexpm-mcp.git "$repo"

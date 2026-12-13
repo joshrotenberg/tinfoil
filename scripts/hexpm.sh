@@ -1,5 +1,5 @@
 #!/bin/bash
-# Add the Elixir entry point to a temporary export of the tagged application.
+# Package the tagged application's Mix tarball and exercise the optional CLI entry.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo=${1:-"$HOME/Code/github.com/joshrotenberg/hexpm-mcp"}
@@ -8,7 +8,7 @@ here=$PWD
 work=$(mktemp -d /tmp/tinfoil-hexpm.XXXXXXXX)
 trap 'rm -r "$work"' EXIT
 python=$(command -v python3)
-mkdir -p dist "$work/src" "$work/run/home"
+mkdir -p dist "$work/src" "$work/consumer" "$work/run/home"
 cargo build --workspace --locked --release
 tool="$here/target/release/tinfoil"
 platform=$(uname -s)
@@ -24,7 +24,7 @@ commit=48fe80e58903beadc8ee28913080d2783b01de99
   exit 1
 }
 git -C "$repo" archive "$commit" | tar -x -C "$work/src"
-cp examples/hexpm/entry.ex "$work/src/lib/hexpm_tinfoil_cli.ex"
+tarball=hexpm_mcp-0.3.10.tar.gz
 (
   cd "$work/src"
   unset BURRITO_TARGET SNODO_PATH CHEER_PATH TINFOIL_PATH MIX_BUILD_PATH MIX_DEPS_PATH
@@ -33,14 +33,22 @@ cp examples/hexpm/entry.ex "$work/src/lib/hexpm_tinfoil_cli.ex"
     cp -R "$repo/deps" .
   fi
   mix deps.get --only prod --check-locked
-  # The runtime job consumes this build output on both platforms.
-  "$here/scripts/build-fixture.sh" "$tool" "$here/dist/hexpm_mcp" \
-    --no-deps-get --entry HexpmTinfoil.CLI "${flags[@]}"
-  # Assemble a second release to exercise the lower-level commands below.
+  # Ask Mix for a tarball of the upstream app, with its stock OTP entry.
+  mv mix.exs "$work/original-mix.exs"
+  sed 's/^      \[:assemble\]$/      [:assemble, :tar]/' "$work/original-mix.exs" > mix.exs
+  mix release --overwrite
+  mv "_build/prod/$tarball" "$work/consumer/"
+
+  # A separate release exercises the fixture's standalone CLI defaults.
+  mv "$work/original-mix.exs" mix.exs
+  cp "$here/examples/hexpm/entry.ex" lib/hexpm_tinfoil_cli.ex
   mix release --overwrite
 )
 rel="$work/src/_build/prod/rel/hexpm_mcp"
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+# This executable is the one uploaded to the separate runtime runner.
+(cd "$work/consumer" && "$here/scripts/build-fixture.sh" "$tool" "$here/dist/hexpm_mcp" \
+  pack "$tarball" "${allow[@]}" "${flags[@]}")
 "$tool" native inspect "$rel" > "$work/plan"
 if [[ $platform == Darwin ]]; then
   grep -q 'include legacy provider' "$work/plan"
@@ -55,8 +63,6 @@ fi
 fixed="$work/hexpm_mcp"
 "$tool" native repair "$rel" "${allow[@]}" -o "$fixed"
 "$tool" native verify "$fixed" "${flags[@]}"
-# With no entry option, Tinfoil starts the OTP app named after the release.
-"$tool" pack "$fixed" "${flags[@]}" -o "$work/run/otp"
 "$tool" pack "$fixed" --entry HexpmTinfoil.CLI "${flags[@]}" -o "$work/run/staged"
 "$tool" pack "$rel" --entry HexpmTinfoil.CLI "${allow[@]}" "${flags[@]}" -o "$work/run/direct"
 "$tool" native inspect "$rel" | cmp - "$work/plan"
@@ -70,12 +76,12 @@ if [[ $platform == Darwin ]]; then
 fi
 cp dist/hexpm_mcp "$work/run/"
 cd "$work/run"
-for file in otp staged direct hexpm_mcp; do
+for file in staged direct hexpm_mcp; do
   if [[ $platform == Darwin ]]; then codesign --verify --strict "$file"; fi
   "$tool" inspect "$file" > "$file.info"
 done
-grep -Fxq 'entry=otp:hexpm_mcp' otp.info
-grep -Fxq 'entry=HexpmTinfoil.CLI' hexpm_mcp.info
+grep -Fxq 'entry=otp:hexpm_mcp' hexpm_mcp.info
+grep -Fxq 'entry=HexpmTinfoil.CLI' direct.info
 cmp staged.info direct.info
 cat hexpm_mcp.info
 # Fail closed if an accidental HTTP fallback is selected in this test.
@@ -83,33 +89,34 @@ isolated() {
   env -i PATH="$PATH" HOME="$PWD/home" TINFOIL_CACHE_DIR="$PWD/cache" HEXPM_MCP_PORT=-1 "$@"
 }
 probe() { isolated "$python" "$here/scripts/check_hexpm.py" "$@"; }
-probe ./otp --transport stdio
-isolated HEXPM_SHUTDOWN=SIGINT "$python" "$here/scripts/check_hexpm.py" ./otp --transport stdio
-probe ./hexpm_mcp
 probe ./hexpm_mcp --transport stdio
-probe ./hexpm_mcp -- -t
-for sig in SIGTERM SIGINT; do
-  isolated HEXPM_SHUTDOWN="$sig" "$python" "$here/scripts/check_hexpm.py" ./hexpm_mcp -t stdio
-done
+isolated HEXPM_SHUTDOWN=SIGINT "$python" "$here/scripts/check_hexpm.py" ./hexpm_mcp --transport stdio
 [[ $(isolated ./hexpm_mcp --version) == 'hexpm_mcp 0.3.10' ]]
-isolated ./hexpm_mcp --help > help.out
+probe ./direct
+probe ./direct --transport stdio
+probe ./direct -- -t
+for sig in SIGTERM SIGINT; do
+  isolated HEXPM_SHUTDOWN="$sig" "$python" "$here/scripts/check_hexpm.py" ./direct -t stdio
+done
+[[ $(isolated ./direct --version) == 'hexpm_mcp 0.3.10' ]]
+isolated ./direct --help > help.out
 grep -q -- '--transport' help.out
 status=0
-isolated ./hexpm_mcp --transport bogus > usage.out 2>&1 || status=$?
+isolated ./direct --transport bogus > usage.out 2>&1 || status=$?
 [[ $status == 2 ]]
 # Dry run only. No host command runs and no user settings are touched.
-isolated ./hexpm_mcp init --dry-run --host codex --codex-bin /usr/bin/true --output json > plan.out
+isolated ./direct init --dry-run --host codex --codex-bin /usr/bin/true --output json > plan.out
 "$python" - <<'PY'
 from pathlib import Path
 import json
 plan = json.loads(Path("plan.out").read_text())
 assert plan["status"] == "planned" and not Path(plan["install_dir"]).exists()
-assert Path(plan["binary"]["source"]).samefile("hexpm_mcp")
+assert Path(plan["binary"]["source"]).samefile("direct")
 PY
 # Explicit CLI choices take precedence over the standalone defaults.
-isolated ./hexpm_mcp init --binary "$PWD/otp" --dry-run --host codex --codex-bin /usr/bin/true --output json > override.out
-"$python" -c 'import json, pathlib; assert pathlib.Path(json.load(open("override.out"))["binary"]["source"]).samefile("otp")'
+isolated ./direct init --binary "$PWD/hexpm_mcp" --dry-run --host codex --codex-bin /usr/bin/true --output json > override.out
+"$python" -c 'import json, pathlib; assert pathlib.Path(json.load(open("override.out"))["binary"]["source"]).samefile("hexpm_mcp")'
 if [[ ${HEXPM_LIVE:-0} == 1 ]]; then
-  isolated HEXPM_LIVE=1 "$python" "$here/scripts/check_hexpm.py" ./hexpm_mcp
+  isolated HEXPM_LIVE=1 "$python" "$here/scripts/check_hexpm.py" ./hexpm_mcp --transport stdio
 fi
-echo "PASS hexpm-mcp CLI, OTP startup, stock launcher, init dry run and stdio"
+echo "PASS hexpm-mcp Mix release tarball, OTP startup, CLI, init dry run and stdio"

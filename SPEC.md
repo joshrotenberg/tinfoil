@@ -6,13 +6,15 @@ Tinfoil’s primary command is `tinfoil pack`. It takes an assembled BEAM releas
 
 ## Package an assembled release
 
-The project’s release tool compiles the application, resolves dependencies and includes ERTS, the Erlang runtime, in the release. Give `pack` the unpacked release directory, named after the release, containing its executable `bin/<release>` script and `erts-*/bin/beam.smp`. Use regular files and directories throughout the release tree. If a build produces a release tarball, unpack it first. Run `pack` on the target platform with the matching `tinfoil-launcher` installed beside `tinfoil`.
+The project’s release tool compiles the application, resolves dependencies and includes ERTS, the Erlang runtime, in the release. Give `pack` a gzip release tarball (`.tar.gz` or `.tgz`) or a directory named after the release. Both inputs must contain an executable `bin/<release>` script and `erts-*/bin/beam.smp`, with regular files and directories throughout. Run `pack` on the target platform with the matching `tinfoil-launcher` installed beside `tinfoil`.
+
+For tarball input, `pack` extracts into a private temporary directory. Release files may appear at the archive root or inside a single enclosing directory. The active version in `releases/start_erl.data` and its `.rel` manifest identify the release, so the archive can be renamed. Directory and tarball inputs go through the same native inspection, repair and packaging steps.
 
 For the assembled Mix release named `demo`, select `Demo.CLI.main/1` as its entry point.
 
 ```sh
 mkdir -p dist
-tinfoil pack _build/prod/rel/demo --entry Demo.CLI -o dist/demo
+tinfoil pack _build/prod/demo-0.1.0.tar.gz --entry Demo.CLI -o dist/demo
 ./dist/demo echo hello
 ```
 
@@ -43,7 +45,7 @@ Use the standalone spike to evaluate the implementation without changing the liv
 | Release and entry point | Option for `tinfoil pack` | What the executable does |
 | --- | --- | --- |
 | Elixir CLI in a Mix release | `--entry Demo.CLI` | Calls `Demo.CLI.main(System.argv())` through Mix release `eval` and exits when the function returns. |
-| Single OTP application in a Mix release | `--application my_app` | Starts the app and its dependencies through `Application.ensure_all_started/2`, then waits for the app to terminate the VM. Omitting all launch options selects the OTP app named after the release directory. |
+| Single OTP application in a Mix release | `--application my_app` | Starts the app and its dependencies through `Application.ensure_all_started/2`, then waits for the app to terminate the VM. Omitting all launch options selects the OTP app with the release name. |
 | Full Mix service | `--service mix` | Boots the complete release using `bin/<release> start`. |
 | Full Relx service | `--service relx` | Boots the complete release using `bin/<release> foreground`. Assemble with the stock extended start script and copied files. |
 
@@ -84,7 +86,7 @@ The inspector accepts earlier untagged Mix entries. New packages require a match
 
 ## hexpm-mcp results
 
-**Second spike · 9 December 2026.** The released [hexpm-mcp v0.3.10](https://github.com/joshrotenberg/hexpm-mcp/tree/v0.3.10) at `48fe80e` ran from one 11.89 MB file on Apple Silicon. The build used its existing plain Mix release with Elixir 1.20.5 and OTP 29. The current test adds one Elixir module to the temporary export. It preserves the original application sources, configuration and lockfile. The staged release required native library relocation and an environment hook. Burrito remains a dependency of this tag. Its wrapper and runtime download service were never invoked.
+**Second spike · 9 December 2026.** The released [hexpm-mcp v0.3.10](https://github.com/joshrotenberg/hexpm-mcp/tree/v0.3.10) at `48fe80e` ran from one 11.89 MB file on Apple Silicon. The build used its existing plain Mix release with Elixir 1.20.5 and OTP 29. The staged release required native library relocation and an environment hook. Burrito remains a dependency of this tag. Its wrapper and runtime download service were never invoked.
 
 ### What broke
 
@@ -96,6 +98,8 @@ The inspector accepts earlier untagged Mix entries. New packages require a match
 | `crypto.so` referenced Homebrew OpenSSL. After relocating libcrypto alone, a live request still loaded a Homebrew provider and another copy of libcrypto. | [The OpenSSL recipe](crates/native/src/macos/openssl.rs) adds the legacy provider, license and config to the Rust packer's dependency plan and sets the release environment. The shared repair code relocates both binaries. | Target-specific packaging. Checking link metadata alone misses runtime-loaded plugins. |
 
 ### Evidence and remaining risks
+
+Both portability workflows use Mix’s `:tar` step to produce a platform-specific release archive from the tagged application. The build jobs pass the gzip file directly to `pack` using the default OTP entry. The runtime jobs download the resulting executable and launch it with `--transport stdio`. They check the MCP handshake, tool catalog and a live HTTPS lookup against Hex. The standalone CLI and installer checks use a separately assembled release with an additional Elixir entry module. [macOS workflow](.github/workflows/macos-portability.yml) · [Linux workflow](.github/workflows/linux-portability.yml)
 
 [The integration test](scripts/hexpm.sh) checks that standalone repair and automatic staging give the same payload digest for the Elixir entry. It tests default OTP startup with explicit stdio and the Elixir entry with no arguments, explicit stdio and short flags. With isolated HOME and system-only PATH, [the client probe](scripts/check_hexpm.py) negotiated MCP 2025-11-25, checked all 24 tool names, exercised a tool validation error and a successful prompt, and verified stream cleanliness through shutdown. A SIGTERM notice stayed on stderr. CLI checks covered help, version, exit 2 on invalid transport and the outer executable path in an installation dry run.
 
