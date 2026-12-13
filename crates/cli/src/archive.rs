@@ -3,6 +3,7 @@ use anyhow::{Context, Result, ensure};
 use flate2::read::MultiGzDecoder;
 use std::ffi::OsStr;
 use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::{fs, io};
 
@@ -56,22 +57,42 @@ pub(super) fn unpack(input: &Path, stage: &Path) -> Result<PathBuf> {
 
 // macOS tar stores extended attributes in ._ entries alongside their files.
 // An application can also ship ordinary ._ files, so check the AppleDouble v2
-// signature and space for its entry table before dropping a sidecar.
+// signature, sibling and entry offsets before dropping a sidecar.
 fn remove_appledouble(path: &Path) -> io::Result<()> {
-    let mut file = fs::File::open(path)?;
+    let Some(sibling) = path
+        .file_name()
+        .and_then(|name| name.as_bytes().strip_prefix(b"._"))
+    else {
+        return Ok(());
+    };
+    let sibling = Path::new(OsStr::from_bytes(sibling));
+    if sibling.file_name().is_none() || !path.with_file_name(sibling).try_exists()? {
+        return Ok(());
+    }
+    let file = fs::File::open(path)?;
     let size = file.metadata()?.len();
     let mut header = [0; 26];
-    if size >= 26 {
-        file.read_exact(&mut header)?;
-        let entries = u64::from(u16::from_be_bytes([header[24], header[25]]));
-        if header.starts_with(b"\0\x05\x16\x07\0\x02\0\0")
-            && entries > 0
-            && 26 + 12 * entries <= size
-        {
-            fs::remove_file(path)?;
+    if size < header.len() as u64 {
+        return Ok(());
+    }
+    let mut reader = io::BufReader::new(file);
+    reader.read_exact(&mut header)?;
+    let entries = u64::from(u16::from_be_bytes([header[24], header[25]]));
+    let data_start = 26 + 12 * entries;
+    if !header.starts_with(b"\0\x05\x16\x07\0\x02\0\0") || entries == 0 || data_start > size {
+        return Ok(());
+    }
+    for _ in 0..entries {
+        let mut descriptor = [[0; 4]; 3];
+        for field in &mut descriptor {
+            reader.read_exact(field)?;
+        }
+        let [id, offset, length] = descriptor.map(|field| u64::from(u32::from_be_bytes(field)));
+        if id == 0 || offset < data_start || offset + length > size {
+            return Ok(());
         }
     }
-    Ok(())
+    fs::remove_file(path)
 }
 
 fn validate_entry_path(path: &Path) -> Result<()> {
@@ -186,10 +207,21 @@ mod tests {
         header[29] = 2;
         header[33] = 38;
         let sidecar = tmp.path().join("._demo");
-        for contents in [b"ordinary file".as_slice(), &header[..26], &header] {
+        fs::write(&sidecar, header)?;
+        remove_appledouble(&sidecar)?;
+        assert!(sidecar.exists());
+        fs::write(tmp.path().join("demo"), b"application file")?;
+        let mut invalid = header;
+        invalid[33] = 0; // Offset points inside the header.
+        for contents in [
+            b"ordinary file".as_slice(),
+            &header[..26],
+            &invalid,
+            &header,
+        ] {
             fs::write(&sidecar, contents)?;
             remove_appledouble(&sidecar)?;
-            assert_eq!(sidecar.exists(), contents.len() < header.len());
+            assert_eq!(sidecar.exists(), contents != header);
         }
         Ok(())
     }
