@@ -1,32 +1,75 @@
 # Tinfoil bundling spike
 
-Tinfoil builds a single runnable executable from a BEAM project. The first supported toolchain is **Elixir with Mix** on Apple Silicon and x86-64 Linux (glibc). The executable includes ERTS and unpacks into a private cache on first use. [Design and limits](SPEC.md)
+Tinfoil packages an assembled BEAM release as one executable for Apple Silicon or x86-64 Linux (glibc). Use your existing release tool to compile the application and include the Erlang runtime (ERTS). Run `tinfoil pack` on the matching platform, then distribute the resulting file through your usual release process. [Design and limits](SPEC.md)
 
 ## Quick start
 
-Run this in the directory containing your application's `mix.exs`.
+Give `pack` the **unpacked release directory**, named after the release. For example, `_build/prod/rel/demo` contains the executable `bin/demo` and the runtime `erts-*/bin/beam.smp`. If your build produces a tarball, extract it first. Use a release assembled with regular files and directories. Install the matching `tinfoil` and `tinfoil-launcher` binaries side by side. [Build the tools from source](#try-the-included-demo)
+
+For a CLI whose entry point is `Demo.CLI.main/1`, create an output directory outside the release and run the packer.
+
+```sh
+mkdir -p dist
+tinfoil pack _build/prod/rel/demo --entry Demo.CLI -o dist/demo
+./dist/demo echo hello
+```
+
+The demo prints `arg=hello`. Substitute your own release path, module and arguments. Use `tinfoil inspect dist/demo` to verify the payload digest and entry point. Copy `dist/demo` to a compatible machine. On first launch it extracts the runtime and application to a private cache.
+
+For a Mix release, choose the launch option that fits the application.
+
+| How your app runs | Option for `pack` |
+| --- | --- |
+| An Elixir CLI reads arguments and exits | `--entry Module` calls `Module.main/1` with the arguments. |
+| An OTP app manages the VM’s lifetime | `--application APP` starts the app and its dependencies and waits for VM shutdown. Omitting launch options uses this mode and requires an OTP app named after the release directory. |
+| A service boots the full release | `--service mix` invokes the release’s foreground startup script. |
+
+For a Relx release, use `--service relx` to boot via its extended foreground launcher. [Service examples](#wrap-a-long-running-service)
+
+For native dependencies, `tinfoil native inspect RELEASE` lists planned copies and edits. Pass `--allow DIR` for each external library directory you approve. For example, a macOS release using Homebrew OpenSSL 4 may need `--allow "$(brew --prefix openssl@4)"`. Packaging uses the Xcode command line tools on macOS and `patchelf` for ELF relocation on Linux. [Native dependency handling](#inspect-and-repair-native-dependencies)
+
+### Try the included demo
+
+From this repository, build the Rust tools and use Mix to prepare the example release. Use Rust (edition 2024), Elixir 1.20 and OTP 29, with the Xcode command line tools on macOS or `build-essential`, `binutils` and `patchelf` on Ubuntu 24.04.
+
+```sh
+cargo build --release --locked --workspace
+export PATH="$PWD/target/release:$PATH"
+cd examples/demo
+MIX_ENV=prod mix release --overwrite
+```
+
+Run the quick-start commands above from `examples/demo`.
+
+## Wrap a long-running service
+
+Select the foreground launcher that matches the tool that assembled your release. The Relx example allows the Homebrew OpenSSL installation used by the macOS HTTPS fixture.
+
+```sh
+mkdir -p dist
+tinfoil pack --service mix _build/prod/rel/my_app -o dist/my_app
+tinfoil pack --service relx _build/prod/rel/my_server \
+  --allow "$(brew --prefix openssl@4)" -o dist/my_server
+```
+
+The bundle runs Mix's `start` or Relx's `foreground`. Enable `extended_start_script` in Relx and use a production release with copied files. Pass runtime settings through the environment and run the executable in the foreground under your service manager. Relx retains its node naming and distribution settings. For several instances of one bundle, point `RELX_OUT_FILE_PATH` at a separate writable directory per instance if Relx renders config templates.
+
+Run `./scripts/service.sh` with Mix, Rebar3 and OTP linked to Homebrew OpenSSL 4 to assemble and test both examples. The Erlang example serves HTTPS on loopback with a temporary test certificate. The test blocks access to Homebrew at runtime, verifies the certificate and response, and checks that the loaded OpenSSL library and legacy provider came from the bundle.
+
+[macOS CI](.github/workflows/macos-portability.yml) assembles the service bundles in its build job and runs the same probes from the downloaded artifacts in a fresh runtime job.
+
+For OpenSSL, native repair appends to Mix's `env.sh` or inserts exports after the root directory is set in the stock extended Relx launchers. It checks the launcher layout before editing. The `--allow` option is needed for `pack` when it copies OpenSSL from that installation.
+
+## Mix project convenience
+
+From a project root containing `mix.exs`, `tinfoil build` combines Mix release assembly and packaging in one command.
 
 ```sh
 tinfoil build
 ./dist/my_app
 ```
 
-Replace `my_app` with the release name printed by the command. Copy the executable to a compatible machine running the same OS and architecture. Build separately on each target.
-
-To try the spike from source, use Rust (edition 2024), Elixir 1.20 and OTP 29. Install the Xcode command line tools on macOS or `build-essential`, `binutils` and `patchelf` on Ubuntu 24.04. Build the tool once from this repository and keep the stock launcher beside it.
-
-```sh
-cargo build --release --locked --workspace
-export PATH="$PWD/target/release:$PATH"
-cd examples/demo
-tinfoil build
-./dist/demo echo hello
-tinfoil inspect dist/demo
-```
-
-## How build works
-
-Tinfoil sets `MIX_ENV=prod`, fetches production dependencies, asks Mix to assemble a fresh release in a temporary directory and packages it as `dist/<release>`. An existing lockfile must be current. Mix may create one on first use. `--no-deps-get` skips fetching. The project keeps its usual Mix build cache. The command runs project code during compilation, so build only trusted projects.
+The Mix adapter sets `MIX_ENV=prod`, fetches production dependencies, asks Mix to assemble a fresh release in a temporary directory and passes it to the same packer to produce `dist/<release>`. An existing lockfile must be current. Mix may create one on first use. `--no-deps-get` skips fetching. The project keeps its usual Mix build cache. The command runs project code during compilation, so build only trusted projects.
 
 Mix chooses the release using the project's default. Use `--release NAME` when several are defined without a default. For startup, explicit flags take precedence. Otherwise the Mix adapter checks these in order.
 
@@ -42,27 +85,7 @@ tinfoil build --entry MyApp.CLI -o dist/my-tool
 tinfoil build --allow /absolute/path/to/vendor/lib
 ```
 
-`--entry` directly calls `Module.main/1` without starting the app. `--application` starts an OTP app and its dependencies. Inside Elixir, `System.argv()` returns the arguments and `System.fetch_env!("TINFOIL_BIN_PATH")` returns the outer executable path. Build creates output directories and refuses to replace unrelated files.
-
-Already have an assembled release? `tinfoil pack _build/prod/rel/my_app -o dist/my_app` skips Mix entirely. It expects an existing output directory and defaults to the OTP application named after the release.
-
-## Wrap a long-running service
-
-Assemble a release with bundled ERTS, then select its foreground launcher when packing.
-
-```sh
-tinfoil pack --service mix _build/prod/rel/my_app -o dist/my_app
-tinfoil pack --service relx _build/prod/rel/my_server \
-  --allow "$(brew --prefix openssl@4)" -o dist/my_server
-```
-
-The bundle runs Mix's `start` or Relx's `foreground`. Enable `extended_start_script` in Relx and use a production release with copied files. Pass runtime settings through the environment and run the executable in the foreground under your service manager. Relx retains its node naming and distribution settings. For several instances of one bundle, point `RELX_OUT_FILE_PATH` at a separate writable directory per instance if Relx renders config templates.
-
-Run `./scripts/service.sh` with Mix, Rebar3 and OTP linked to Homebrew OpenSSL 4 to assemble and test both examples. The Erlang example serves HTTPS on loopback with a temporary test certificate. The test blocks access to Homebrew at runtime, verifies the certificate and response, and checks that the loaded OpenSSL library and legacy provider came from the bundle.
-
-[macOS CI](.github/workflows/macos-portability.yml) assembles the service bundles in its build job and runs the same probes from the downloaded artifacts in a fresh runtime job.
-
-For OpenSSL, native repair appends to Mix's `env.sh` or inserts exports after the root directory is set in the stock extended Relx launchers. It checks the launcher layout before editing. The `--allow` option is needed for `pack` when it copies OpenSSL from that installation.
+The Mix convenience command creates the output directory when needed. Both commands accept an existing Tinfoil bundle as the output of a rebuild and refuse to overwrite unrelated files.
 
 ## Try the real hexpm-mcp server
 
@@ -83,7 +106,7 @@ The test uses Python 3 and OTP 29. On macOS, the build includes OTP’s Homebrew
 
 [The native crate](crates/native/src/lib.rs) runs inside `build` and `pack` on both platforms. It examines the assembled release, including ERTS, executables and NIFs. It stages a copy if a file needs editing. A launcher must link only to system libraries because it starts before the payload is available.
 
-Run the two [NIF fixtures](scripts/native.sh) with Hex and the build tools from the quick start installed. The first run fetches locked dependencies. The script leaves both the original releases and the bundled executables available for inspection.
+Run the two [NIF fixtures](scripts/native.sh) with Hex and the build tools listed under [Try the included demo](#try-the-included-demo) installed. The first run fetches locked dependencies. The script leaves both the original releases and the bundled executables available for inspection.
 
 ```sh
 ./scripts/native.sh
@@ -112,7 +135,7 @@ stage=$(mktemp -d)
 
 Linux bundles use the host’s glibc and standard shared libraries, including OpenSSL 3 for the Hex server. A compatible runtime also needs the usual Unix shell utilities and CA certificates for HTTPS. The cache defaults to `$XDG_CACHE_HOME/tinfoil-spike` or `~/.cache/tinfoil-spike`. Set `TINFOIL_CACHE_DIR` to choose a different location on an executable filesystem.
 
-Use `tinfoil build --strip-debug` or `tinfoil pack RELEASE --strip-debug -o FILE` to reduce Linux bundle size. This runs GNU `strip --strip-debug` on the staged `erts-*/bin/beam.smp` before compression. It skips runtimes that already lack debug sections. The original release, application code and NIFs retain their debug information. Omit the flag if you need native source locations when debugging the bundled VM.
+Use `tinfoil pack RELEASE --strip-debug -o FILE` or `tinfoil build --strip-debug` to reduce Linux bundle size. This runs GNU `strip --strip-debug` on the staged `erts-*/bin/beam.smp` before compression. It skips runtimes that already lack debug sections. The original release, application code and NIFs retain their debug information. Install binutils on the packaging machine to use this option. Omit the flag if you need native source locations when debugging the bundled VM.
 
 For private libraries, give each importing binary a RUNPATH to its direct dependencies at build time and pass the corresponding `--allow` directories. Tinfoil uses `patchelf` on a staged copy to replace build paths with paths relative to the importing file. [ELF details and limitations](SPEC.md#linux-x86-64)
 
@@ -131,7 +154,7 @@ For example, `--min-macos 15.0` rejects a NIF built for 27.2. The check also fai
 
 ## Test without Homebrew access
 
-[The two-job workflow](.github/workflows/macos-portability.yml) builds all three applications on a macOS 26 arm64 runner and requires a deployment target of 26.0 or earlier. The second job downloads a tar archive containing only the three signed binaries and the two runtime probes. It has no source checkout or build step. The local equivalent after building the fixtures and server is
+[The two-job workflow](.github/workflows/macos-portability.yml) builds the three CLI applications and both service fixtures on a macOS 26 arm64 runner and checks the deployment targets against 26.0. The second job downloads the signed binaries and runtime probes in a tar archive. It has no source checkout or build step. The local equivalent after building the fixtures and server is
 
 ```sh
 ./scripts/portable.sh dist
