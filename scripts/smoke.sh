@@ -15,6 +15,11 @@ release=examples/demo/_build/prod/rel/demo
 # Packaging and running the release must work without Cargo or Mix on PATH.
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 "$tool" pack "$release" --entry Demo.CLI -o dist/demo
+# A release tarred with the host's tar must yield the same verified payload.
+tar -czf "$work/renamed.tgz" -C "$(dirname "$release")" demo
+"$tool" pack "$work/renamed.tgz" --entry Demo.CLI -o "$work/from-archive"
+"$tool" inspect dist/demo > "$work/from-directory.info"
+"$tool" inspect "$work/from-archive" | cmp - "$work/from-directory.info"
 
 if [[ $platform == Linux ]]; then
   # Exercise pack on one fixed input. The unstripped control must stay intact.

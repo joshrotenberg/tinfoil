@@ -43,6 +43,10 @@ tarball=hexpm_mcp-0.3.10.tar.gz
   mv "$work/original-mix.exs" mix.exs
   cp "$here/examples/hexpm/entry.ex" lib/hexpm_tinfoil_cli.ex
   mix release --overwrite
+  if [[ $platform == Darwin ]]; then
+    # The Mix convenience command can discover Homebrew OpenSSL on its own.
+    "$tool" build --no-deps-get --entry HexpmTinfoil.CLI "${flags[@]}" -o "$work/run/project"
+  fi
 )
 rel="$work/src/_build/prod/rel/hexpm_mcp"
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -89,6 +93,7 @@ isolated() {
   env -i PATH="$PATH" HOME="$PWD/home" TINFOIL_CACHE_DIR="$PWD/cache" HEXPM_MCP_PORT=-1 "$@"
 }
 probe() { isolated "$python" "$here/scripts/check_hexpm.py" "$@"; }
+if [[ $platform == Darwin ]]; then probe ./project; fi
 probe ./hexpm_mcp --transport stdio
 isolated HEXPM_SHUTDOWN=SIGINT "$python" "$here/scripts/check_hexpm.py" ./hexpm_mcp --transport stdio
 [[ $(isolated ./hexpm_mcp --version) == 'hexpm_mcp 0.3.10' ]]

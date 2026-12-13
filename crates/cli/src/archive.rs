@@ -2,6 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use flate2::read::MultiGzDecoder;
 use std::ffi::OsStr;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::{fs, io};
 
@@ -16,6 +17,7 @@ pub(super) fn unpack(input: &Path, stage: &Path) -> Result<PathBuf> {
     let mut archive = tar::Archive::new(MultiGzDecoder::new(fs::File::open(input)?));
     archive.set_overwrite(false);
     archive.set_mask(0o022);
+    let mut sidecars = Vec::new();
     for entry in archive.entries()? {
         let mut entry = entry?;
         let path = entry.path()?;
@@ -30,12 +32,18 @@ pub(super) fn unpack(input: &Path, stage: &Path) -> Result<PathBuf> {
                 kind.is_file(),
                 "unsupported link or special file in release archive: {path:?}"
             );
-            ensure!(path.file_name().is_some(), "empty release file path");
+            let name = path.file_name().context("empty release file path")?;
+            if name.as_encoded_bytes().starts_with(b"._") {
+                sidecars.push(contents.join(path));
+            }
             ensure!(entry.unpack_in(&contents)?, "unsafe release archive path");
         }
     }
     // Tar iteration can end before the decoder has checked the gzip trailer.
     io::copy(&mut archive.into_inner(), &mut io::sink())?;
+    for path in sidecars {
+        remove_appledouble(&path)?;
+    }
 
     let root = release_root(contents)?;
     let name = manifest_name(&root)?;
@@ -44,6 +52,26 @@ pub(super) fn unpack(input: &Path, stage: &Path) -> Result<PathBuf> {
     let named = releases.join(name);
     fs::rename(root, &named)?;
     Ok(named)
+}
+
+// macOS tar stores extended attributes in ._ entries alongside their files.
+// An application can also ship ordinary ._ files, so check the AppleDouble v2
+// signature and space for its entry table before dropping a sidecar.
+fn remove_appledouble(path: &Path) -> io::Result<()> {
+    let mut file = fs::File::open(path)?;
+    let size = file.metadata()?.len();
+    let mut header = [0; 26];
+    if size >= 26 {
+        file.read_exact(&mut header)?;
+        let entries = u64::from(u16::from_be_bytes([header[24], header[25]]));
+        if header.starts_with(b"\0\x05\x16\x07\0\x02\0\0")
+            && entries > 0
+            && 26 + 12 * entries <= size
+        {
+            fs::remove_file(path)?;
+        }
+    }
+    Ok(())
 }
 
 fn validate_entry_path(path: &Path) -> Result<()> {
@@ -147,6 +175,23 @@ mod tests {
         for path in ["/bin/demo", "../bin/demo", "bin/../demo"] {
             assert!(validate_entry_path(Path::new(path)).is_err(), "{path}");
         }
+    }
+
+    #[test]
+    fn discards_mac_metadata_but_preserves_application_dot_underscore_files() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut header = [0; 38]; // One empty resource fork at the end of the entry table.
+        header[..8].copy_from_slice(b"\0\x05\x16\x07\0\x02\0\0");
+        header[25] = 1;
+        header[29] = 2;
+        header[33] = 38;
+        let sidecar = tmp.path().join("._demo");
+        for contents in [b"ordinary file".as_slice(), &header[..26], &header] {
+            fs::write(&sidecar, contents)?;
+            remove_appledouble(&sidecar)?;
+            assert_eq!(sidecar.exists(), contents.len() < header.len());
+        }
+        Ok(())
     }
 
     #[test]
