@@ -469,6 +469,7 @@ dependencies = [
  "object",
  "pathdiff",
  "tempfile",
+ "tinfoil-runtime",
  "walkdir",
 ]
 
@@ -481,6 +482,7 @@ dependencies = [
  "sha2",
  "tar",
  "tempfile",
+ "walkdir",
  "zstd",
 ]
 

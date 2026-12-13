@@ -12,3 +12,6 @@ walkdir = "2"
 
 [target.'cfg(unix)'.dependencies]
 pathdiff = "0.2"
+
+[target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
+tinfoil-runtime = { path = "../runtime" }

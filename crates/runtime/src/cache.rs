@@ -70,6 +70,11 @@ fn install(cache: &Path, archive: &[u8], digest: &[u8; 32], name: &str) -> Resul
     builder.permissions(fs::Permissions::from_mode(0o700));
     let stage = builder.prefix("stage-").tempdir_in(cache)?;
     unpack(archive, stage.path())?;
+    #[cfg(all(target_os = "linux", target_env = "musl"))]
+    {
+        let published = cache.canonicalize()?.join(root.file_name().unwrap());
+        super::musl::prepare(stage.path(), &published)?;
+    }
     fs::File::create_new(stage.path().join(".tinfoil-ready"))?;
     ready(stage.path().to_owned(), name)?;
     match fs::rename(stage.path(), &root) {

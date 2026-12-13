@@ -10,6 +10,8 @@ mod executable;
 #[path = "pe.rs"]
 mod executable;
 pub mod mix;
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+pub mod musl;
 
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};

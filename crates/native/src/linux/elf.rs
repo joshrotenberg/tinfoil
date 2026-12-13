@@ -13,16 +13,23 @@ use std::path::Path;
 pub(super) const MACHINE: u16 = elf::EM_AARCH64;
 #[cfg(target_arch = "x86_64")]
 pub(super) const MACHINE: u16 = elf::EM_X86_64;
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_env = "gnu"))]
 pub(super) const INTERPRETER: &str = "/lib/ld-linux-aarch64.so.1";
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", target_env = "gnu"))]
 pub(super) const INTERPRETER: &str = "/lib64/ld-linux-x86-64.so.2";
+
+#[cfg(all(target_arch = "aarch64", target_env = "musl"))]
+pub(super) const INTERPRETER: &str = "/lib/ld-musl-aarch64.so.1";
+#[cfg(all(target_arch = "x86_64", target_env = "musl"))]
+pub(super) const INTERPRETER: &str = "/lib/ld-musl-x86_64.so.1";
 
 #[derive(Default)]
 pub(super) struct Image {
     pub imports: Vec<String>,
     pub search: Option<String>,
     pub legacy_rpath: bool,
+    #[cfg(target_env = "musl")]
+    pub relocate_interpreter: bool,
 }
 
 pub(super) fn has_debug_sections(path: &Path) -> Result<bool> {
@@ -79,19 +86,27 @@ fn parse(bytes: &[u8]) -> Result<Image> {
         "missing PT_LOAD"
     );
     let mut dynamic = None;
+    let mut image = Image::default();
     for segment in segments {
         if let Some(interp) = segment.interpreter(endian, bytes)? {
+            #[cfg(target_env = "musl")]
+            let staged = interp == tinfoil_runtime::musl::placeholder().as_bytes();
+            #[cfg(not(target_env = "musl"))]
+            let staged = false;
             ensure!(
-                interp == INTERPRETER.as_bytes(),
+                interp == INTERPRETER.as_bytes() || staged,
                 "unsupported Linux interpreter {} (expected {INTERPRETER})",
                 String::from_utf8_lossy(interp)
             );
+            #[cfg(target_env = "musl")]
+            {
+                image.relocate_interpreter = !staged;
+            }
         }
         if let Some(entries) = segment.dynamic(endian, bytes)? {
             ensure!(dynamic.replace(entries).is_none(), "duplicate PT_DYNAMIC");
         }
     }
-    let mut image = Image::default();
     let Some(dynamic) = dynamic else {
         return Ok(image);
     };

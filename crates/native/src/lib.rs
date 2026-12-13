@@ -8,13 +8,13 @@ pub use macos::{DeploymentTarget, MacOsVersion, Plan, check_launcher};
 
 #[cfg(all(
     target_os = "linux",
-    target_env = "gnu",
+    any(target_env = "gnu", target_env = "musl"),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 mod linux;
 #[cfg(all(
     target_os = "linux",
-    target_env = "gnu",
+    any(target_env = "gnu", target_env = "musl"),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 pub use linux::{Plan, check_launcher};
@@ -29,7 +29,7 @@ pub use windows::{Plan, check_launcher};
     target_os = "macos",
     all(
         target_os = "linux",
-        target_env = "gnu",
+        any(target_env = "gnu", target_env = "musl"),
         any(target_arch = "x86_64", target_arch = "aarch64")
     )
 )))]

@@ -1,5 +1,4 @@
-//! Linux glibc backend. Distro ABI libraries stay on the host. Every
-//! private dependency must resolve via the importer's own declared search path.
+//! Linux ELF backend. Preserve glibc system dependencies or stage a musl runtime.
 mod elf;
 #[cfg(test)]
 mod tests;
@@ -16,6 +15,8 @@ use walkdir::WalkDir;
 struct Edit {
     runpath: Option<String>,
     strip_debug: bool,
+    #[cfg(target_env = "musl")]
+    relocate_interpreter: bool,
 }
 
 pub struct Plan {
@@ -26,6 +27,12 @@ pub struct Plan {
     system: BTreeSet<String>,
 }
 
+#[cfg(target_env = "musl")]
+fn system(_: &str) -> bool {
+    false
+}
+
+#[cfg(target_env = "gnu")]
 fn system(name: &str) -> bool {
     name == Path::new(elf::INTERPRETER).file_name().unwrap()
         || matches!(
@@ -98,6 +105,16 @@ fn resolve(name: &str, dirs: &[PathBuf]) -> Result<Option<PathBuf>> {
                 "ambiguous library {name}"
             );
             found = Some(path);
+        }
+    }
+    #[cfg(target_env = "musl")]
+    if found.is_none() {
+        for dir in ["/lib", "/usr/lib", "/usr/local/lib"] {
+            let candidate = Path::new(dir).join(name);
+            if candidate.is_file() {
+                found = Some(candidate.canonicalize()?);
+                break;
+            }
         }
     }
     if system(name) {
@@ -175,6 +192,17 @@ impl Plan {
         ensure!(!queue.is_empty(), "no ELF images in {}", root.display());
         let mut resolved = BTreeMap::new();
         while let Some((file, dest, image)) = queue.pop_front() {
+            #[cfg(target_env = "musl")]
+            if image.relocate_interpreter {
+                let loader = PathBuf::from(tinfoil_runtime::musl::LOADER);
+                ensure!(!root.join(&loader).exists(), "musl loader already present");
+                plan.copies
+                    .insert(loader, Path::new(elf::INTERPRETER).canonicalize()?);
+                plan.edits
+                    .entry(dest.clone())
+                    .or_default()
+                    .relocate_interpreter = true;
+            }
             let dirs = image
                 .search
                 .iter()
@@ -290,6 +318,15 @@ impl Plan {
                     before,
                     path.metadata()?.len()
                 );
+            }
+            #[cfg(target_env = "musl")]
+            if edit.relocate_interpreter {
+                run_tool(
+                    Command::new("patchelf")
+                        .arg("--set-interpreter")
+                        .arg(tinfoil_runtime::musl::placeholder()),
+                    &path,
+                )?;
             }
             if let Some(runpath) = &edit.runpath {
                 let mut cmd = Command::new("patchelf");
