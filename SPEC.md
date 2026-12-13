@@ -2,7 +2,7 @@
 
 **Product decision · 13 December 2026**
 
-Tinfoil’s primary command is `tinfoil pack`. It takes an assembled BEAM release and produces one executable for the same operating system and architecture. The Rust CLI uses a stock launcher on Apple Silicon and x86-64 Linux with glibc. Keep the existing Tinfoil Hex package and its releases available during the transition. [Quick start](README.md#quick-start)
+Tinfoil’s primary command is `tinfoil pack`. It takes an assembled BEAM release and produces one executable for the same operating system and architecture. The Rust CLI uses a stock launcher on macOS and Linux for arm64 and x86-64, and on Windows x86-64 for Mix CLI releases. Keep the existing Tinfoil Hex package and its releases available during the transition. [Quick start](README.md#quick-start)
 
 ## Package an assembled release
 
@@ -130,21 +130,27 @@ This establishes a working local stdio server on one development Mac. A clean Ma
 
 The scanner cannot infer arbitrary runtime loads or data files. Removing run paths may affect plugins loaded later. Add a targeted runtime test for any such library. The current implementation rejects embedded OpenSSL layouts it cannot verify, external frameworks, unresolved weak imports, inherited-only run paths and `@executable_path`. It inspects only the arm64 slice of universal binaries and refuses to edit those binaries. Thin them before repair. An image also needs enough header space for the new load commands. Verification checks dependencies and recipe files, without certifying the provenance, redistribution rights or runtime behavior of third-party libraries.
 
-## Linux x86-64
+## Linux
 
 The [ELF launcher](crates/runtime/src/elf.rs) carries a versioned marker section. The packer checks the architecture and marker, then appends the same body, digest, length and magic as on macOS. The Linux trailer ends at EOF. The ELF program headers are unchanged. Strip the launcher before packaging if needed. Stripping the finished bundle can discard its payload.
 
-The [Linux backend](crates/native/src/linux.rs) reads ELF64 program headers and dynamic tags without running the binaries. It expects the glibc x86-64 interpreter. A short list of system sonames, including the C and C++ runtimes and OpenSSL 3, stays on the host. `native inspect` lists these dependencies. Other imports must be bare sonames resolvable from the importing image’s own RPATH or RUNPATH. The scanner ignores the build host’s loader cache and `LD_LIBRARY_PATH`. It refuses missing libraries, conflicting resolutions and private replacements for system libraries.
+The [Linux backend](crates/native/src/linux.rs) reads ELF64 program headers and dynamic tags without running the binaries. It checks the ELF architecture and interpreter against the packaging target. A short list of system sonames, including the C and C++ runtimes and OpenSSL 3, stays on the host. `native inspect` lists these dependencies. Other imports must be bare sonames resolvable from the importing image’s own RPATH or RUNPATH. The scanner ignores the build host’s loader cache and `LD_LIBRARY_PATH`. It refuses missing libraries, conflicting resolutions and private replacements for system libraries.
 
 External libraries are copied under their requested names into `native/` after canonical path checks against `--allow`. The packer uses `patchelf` to set a separate `$ORIGIN`-relative RUNPATH on each importer or remove unused build paths. It verifies the staged tree before packaging. [The Rustler fixture](scripts/native.sh) checks the NIF → bridge → leaf chain with `readelf`, hides both originals and runs the executable again. Exqlite builds SQLite into its NIF.
 
 On Linux, `pack` and the Mix convenience command `build` accept `--strip-debug`. The ELF scanner selects only `erts-*/bin/beam.smp` with embedded debug sections. The packer runs GNU `strip --strip-debug` on a private copy before RUNPATH edits, restores permissions and verifies the staged release. [The fixture script](scripts/build-fixture.sh) builds a control and a stripped executable for each application on the same runner, checks the extracted section tables and compares their output and compressed sizes. Only the stripped executables go to the clean runtime job.
 
-[The Linux workflow](.github/workflows/linux-portability.yml) targets Ubuntu 24.04 for both the build runner and a fresh runtime container. It checks a live Hex lookup and inspects `/proc/<pid>/maps` for the extracted ERTS and crypto NIF and the distro’s libcrypto. It makes no compatibility claim for older glibc versions, musl, other distributions or other architectures. The inspector does not infer symbol version floors, inherited search paths or arbitrary runtime loads.
+[The Linux workflow](.github/workflows/linux-portability.yml) targets Ubuntu 24.04 for both the build runner and a fresh runtime container. It checks a live Hex lookup and inspects `/proc/<pid>/maps` for the extracted ERTS and crypto NIF and the distro’s libcrypto. This workflow exercises the Ubuntu 24.04 glibc build. The inspector does not infer symbol version floors, inherited search paths or arbitrary runtime loads.
+
+The musl build uses a statically linked launcher. During packaging, `patchelf` reserves interpreter space in the payload’s dynamic executables and the packer stages the Alpine loader alongside the other shared libraries. The launcher writes the final absolute interpreter path while extracting a private cache entry. Move the outer executable freely. If you change cache roots, allow the launcher to extract a fresh copy there.
+
+## Windows
+
+The launcher verifies the payload in a PE overlay and runs `erl.exe` with the Mix release’s clean boot files. It passes arguments directly to the VM and keeps the process tree in a Windows job object. The native inspector checks the architecture and imports of the packaged PE images. This workflow covers the stock Mix CLI entry and Windows x86-64.
 
 ## macOS deployment targets
 
-Read the arm64 slice of every release image and every external image in the copy plan. Use `LC_BUILD_VERSION.minos` for macOS or the older `LC_VERSION_MIN_MACOSX.version`. Ignore the SDK version. Compare major, minor and patch components numerically. For a bundle, include the actual launcher in that calculation. Report all ties, including libraries discovered indirectly. A non-macOS-only image fails inspection.
+Read the selected architecture’s slice of every release image and every external image in the copy plan. Use `LC_BUILD_VERSION.minos` for macOS or the older `LC_VERSION_MIN_MACOSX.version`. Ignore the SDK version. Compare major, minor and patch components numerically. For a bundle, include the actual launcher in that calculation. Report all ties, including libraries discovered indirectly. A non-macOS-only image fails inspection.
 
 The maximum is a conservative lower bound for running the whole set of files. An optional helper can raise it even if the main program never invokes that helper. A missing declaration makes compatibility uncertain. `native verify --min-macos VERSION` and `pack --min-macos VERSION` require every image to declare a compatible target. The packer checks this before publishing an executable. Neither the Mach-O deployment targets nor the bundle format change.
 
@@ -154,7 +160,7 @@ On the development Mac, the launcher alone declared 11.0. The hexpm-mcp payload 
 
 1. **Verify portability.** Repeat the hexpm-mcp live test on a clean Mac without Homebrew. Exercise target-specific shared libraries, runtime configuration and NIFs on that machine. Validate signed downloads under quarantine before promising macOS distribution.
 2. **Ship the packager.** Distribute the CLI with a matching prebuilt launcher so a release pipeline can install the pair and run `tinfoil pack`. Define compatibility checks, bounded extraction, cache ownership, cleanup and a signing policy before using untrusted artifacts.
-3. **Add targets one at a time.** Build on matching native CI runners, extending coverage beyond Linux x86-64 and macOS arm64. Verify the ERTS, ABI and native libraries on each target. Treat Windows process behavior, PE signing, glibc compatibility and macOS notarization as separate engineering tasks. Defer hosted ERTS downloads and cross-compilation.
+3. **Add targets one at a time.** Build on matching native CI runners. Verify the ERTS, ABI and native libraries on each target. Treat Windows process behavior, PE signing, glibc compatibility and macOS notarization as separate engineering tasks. Defer hosted ERTS downloads and cross-compilation.
 4. **Integrate with existing distribution workflows.** Pass the executable from `pack` to Tinfoil’s publishing and installer pipeline. Exercise the migration gate above before switching existing users. Publishing requires a separate explicit action.
 
 Standalone `.exs` scripts, `Mix.install`, project-root build adapters for other BEAM tools, remote clients and a generic daemon protocol are future experiments. None is required to validate the first release workflow.

@@ -1,6 +1,6 @@
 # Tinfoil bundling spike
 
-Tinfoil packages an assembled BEAM release as one executable for Apple Silicon or x86-64 Linux (glibc). Use your existing release tool to compile the application and include the Erlang runtime (ERTS). Run `tinfoil pack` on the matching platform, then distribute the resulting file through your usual release process. [Design and limits](SPEC.md)
+Tinfoil packages an assembled BEAM release as one executable for arm64 and x86-64 macOS and Linux, or for x86-64 Windows. Use your existing release tool to compile the application and include the Erlang runtime (ERTS). Run `tinfoil pack` on the matching platform, then distribute the resulting file through your usual release process. [Design and limits](SPEC.md)
 
 ## Quick start
 
@@ -134,11 +134,17 @@ stage=$(mktemp -d)
 
 [Linux CI](.github/workflows/linux-portability.yml) builds all three executables on x86-64 Ubuntu 24.04. A second job downloads only the binaries and probes, then runs them as an unprivileged user in a fresh Ubuntu 24.04 container. It has no Erlang, Elixir, Rust or Tinfoil installation. Python drives the test. A live Hex request checks TLS and the process’s loaded libraries.
 
-Linux bundles use the host’s glibc and standard shared libraries, including OpenSSL 3 for the Hex server. A compatible runtime also needs the usual Unix shell utilities and CA certificates for HTTPS. The cache defaults to `$XDG_CACHE_HOME/tinfoil-spike` or `~/.cache/tinfoil-spike`. Set `TINFOIL_CACHE_DIR` to choose a different location on an executable filesystem.
+When built for glibc, Linux bundles use the host’s standard shared libraries, including OpenSSL 3 for the Hex server. A compatible runtime also needs the usual Unix shell utilities and CA certificates for HTTPS. The cache defaults to `$XDG_CACHE_HOME/tinfoil-spike` or `~/.cache/tinfoil-spike`. Set `TINFOIL_CACHE_DIR` to choose a different location on an executable filesystem.
+
+To package an Alpine release for the same architecture on either a musl or glibc host, build the Rust binaries for musl with a static C runtime and run `pack` in Alpine. Pass `--allow /lib --allow /usr/lib` to approve copying the loader and its dependencies. The launcher resolves the bundled musl interpreter in the private cache before starting ERTS.
 
 Use `tinfoil pack RELEASE --strip-debug -o FILE` or `tinfoil build --strip-debug` to reduce Linux bundle size. This runs GNU `strip --strip-debug` on the staged `erts-*/bin/beam.smp` before compression. It skips runtimes that already lack debug sections. The original release, application code and NIFs retain their debug information. Install binutils on the packaging machine to use this option. Omit the flag if you need native source locations when debugging the bundled VM.
 
-For private libraries, give each importing binary a RUNPATH to its direct dependencies at build time and pass the corresponding `--allow` directories. Tinfoil uses `patchelf` on a staged copy to replace build paths with paths relative to the importing file. [ELF details and limitations](SPEC.md#linux-x86-64)
+For private libraries, give each importing binary a RUNPATH to its direct dependencies at build time and pass the corresponding `--allow` directories. Tinfoil uses `patchelf` on a staged copy to replace build paths with paths relative to the importing file. [ELF details and limitations](SPEC.md#linux)
+
+## Windows CLI releases
+
+Use an ERTS-inclusive Windows x86-64 Mix tarball. Install `tinfoil.exe` and `tinfoil-launcher.exe` side by side, then run `tinfoil pack RELEASE.tar.gz -o program.exe`. The launcher starts the bundled Erlang executable directly, passes through arguments and standard streams, and keeps the VM in a Windows job object. The cache defaults to `%LOCALAPPDATA%\tinfoil`.
 
 ## Check the minimum macOS version
 
