@@ -9,6 +9,15 @@ use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 
+#[cfg(target_arch = "aarch64")]
+pub(super) const MACHINE: u16 = elf::EM_AARCH64;
+#[cfg(target_arch = "x86_64")]
+pub(super) const MACHINE: u16 = elf::EM_X86_64;
+#[cfg(target_arch = "aarch64")]
+pub(super) const INTERPRETER: &str = "/lib/ld-linux-aarch64.so.1";
+#[cfg(target_arch = "x86_64")]
+pub(super) const INTERPRETER: &str = "/lib64/ld-linux-x86-64.so.2";
+
 #[derive(Default)]
 pub(super) struct Image {
     pub imports: Vec<String>,
@@ -54,8 +63,9 @@ fn parse(bytes: &[u8]) -> Result<Image> {
     let header = elf::FileHeader64::<LittleEndian>::parse(bytes)?;
     let endian = header.endian()?;
     ensure!(
-        header.e_machine(endian) == elf::EM_X86_64,
-        "expected x86-64 ELF"
+        header.e_machine(endian) == MACHINE,
+        "expected {} ELF",
+        std::env::consts::ARCH
     );
     ensure!(
         matches!(header.e_type(endian), elf::ET_DYN | elf::ET_EXEC),
@@ -72,8 +82,8 @@ fn parse(bytes: &[u8]) -> Result<Image> {
     for segment in segments {
         if let Some(interp) = segment.interpreter(endian, bytes)? {
             ensure!(
-                interp == b"/lib64/ld-linux-x86-64.so.2",
-                "unsupported Linux interpreter {} (expected x86-64 glibc)",
+                interp == INTERPRETER.as_bytes(),
+                "unsupported Linux interpreter {} (expected {INTERPRETER})",
                 String::from_utf8_lossy(interp)
             );
         }

@@ -6,16 +6,28 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::{DeploymentTarget, MacOsVersion, Plan, check_launcher};
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[cfg(all(
+    target_os = "linux",
+    target_env = "gnu",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 mod linux;
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[cfg(all(
+    target_os = "linux",
+    target_env = "gnu",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 pub use linux::{Plan, check_launcher};
 
 #[cfg(not(any(
     target_os = "macos",
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+    all(
+        target_os = "linux",
+        target_env = "gnu",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
 )))]
-compile_error!("Tinfoil supports Apple Silicon and x86_64 Linux with glibc");
+compile_error!("Tinfoil supports macOS and Linux with glibc on x86_64 and arm64");
 
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;

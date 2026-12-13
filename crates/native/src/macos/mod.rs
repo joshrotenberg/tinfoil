@@ -1,4 +1,4 @@
-//! Plan and stage relocatable Mach-O dependencies of a trusted arm64 release.
+//! Plan and stage relocatable Mach-O dependencies of a trusted release.
 //! No input executable is run. Only the staging tree is edited and signed.
 mod deployment;
 mod macho;
@@ -148,11 +148,7 @@ impl Plan {
                 queue.push_back((path, image));
             }
         }
-        ensure!(
-            !queue.is_empty(),
-            "no arm64 Mach-O images in {}",
-            root.display()
-        );
+        ensure!(!queue.is_empty(), "no Mach-O images in {}", root.display());
         let mut needed = Vec::new();
         while let Some((file, image)) = queue.pop_front() {
             let dest = destination(&root, &file)?;
@@ -234,7 +230,7 @@ impl Plan {
             edits.remove_rpaths = image.rpaths;
             ensure!(
                 !image.universal || !edits.dirty(),
-                "cannot edit all slices of {}; thin to arm64 before repair",
+                "cannot edit all slices of {}; thin to the packaging architecture before repair",
                 file.display()
             );
             plan.images.push(edits);
@@ -287,7 +283,11 @@ impl Plan {
     /// For a local Mix build only, recognize OTP's installed Homebrew OpenSSL files.
     /// A preassembled release passed to pack or native repair still needs explicit roots.
     pub fn repair_for_build(&self, output: &Path, allow: &[PathBuf]) -> Result<()> {
-        let files = self.build_openssl_files(Path::new("/opt/homebrew"));
+        #[cfg(target_arch = "aarch64")]
+        let homebrew = Path::new("/opt/homebrew");
+        #[cfg(target_arch = "x86_64")]
+        let homebrew = Path::new("/usr/local");
+        let files = self.build_openssl_files(homebrew);
         self.repair_with_files(output, allow, files)
     }
 

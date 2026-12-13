@@ -3,14 +3,20 @@
 use anyhow::{Context, Result, ensure};
 use object::{Architecture, Object, ObjectKind, ObjectSection, read::elf::ElfFile64};
 
+#[cfg(target_arch = "aarch64")]
+const ARCHITECTURE: Architecture = Architecture::Aarch64;
+#[cfg(target_arch = "x86_64")]
+const ARCHITECTURE: Architecture = Architecture::X86_64;
+
 fn check_launcher(buf: &[u8], reading: bool) -> Result<()> {
     let elf: ElfFile64<'_> = ElfFile64::parse(buf).context("expected an ELF64 executable")?;
     ensure!(
-        elf.architecture() == Architecture::X86_64
+        elf.architecture() == ARCHITECTURE
             && elf.is_little_endian()
             && matches!(elf.kind(), ObjectKind::Executable | ObjectKind::Dynamic)
             && elf.entry() != 0,
-        "expected a Linux x86_64 executable"
+        "expected a Linux {} executable",
+        std::env::consts::ARCH
     );
     let marker = |name| {
         elf.section_by_name(name)

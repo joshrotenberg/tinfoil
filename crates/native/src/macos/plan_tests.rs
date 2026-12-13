@@ -1,4 +1,4 @@
-//! Loader resolution tests use synthetic arm64 load commands. They never execute the images.
+//! Loader resolution tests use synthetic load commands. They never execute the images.
 use super::*;
 use object::macho as m;
 use tempfile::tempdir;
@@ -46,7 +46,7 @@ fn write_targeted_image(
     }
     let header = [
         m::MH_MAGIC_64,
-        m::CPU_TYPE_ARM64,
+        super::macho::CPU_TYPE,
         0,
         m::MH_EXECUTE,
         (imports.len() + rpaths.len()) as u32 + u32::from(minimum.is_some()),

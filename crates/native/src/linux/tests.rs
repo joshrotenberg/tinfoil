@@ -77,7 +77,12 @@ fn inspect_reads_program_headers_and_rejects_wrong_architecture() {
     fs::write(&path, &bytes).unwrap();
     let image = elf::read(&path).unwrap().unwrap();
     assert!(image.imports.iter().any(|name| name == "libc.so.6"));
-    bytes[18..20].copy_from_slice(&object::elf::EM_AARCH64.to_le_bytes());
+    let other = if elf::MACHINE == object::elf::EM_X86_64 {
+        object::elf::EM_AARCH64
+    } else {
+        object::elf::EM_X86_64
+    };
+    bytes[18..20].copy_from_slice(&other.to_le_bytes());
     fs::write(&path, &bytes).unwrap();
     assert!(elf::read(&path).is_err());
     fs::write(&path, b"\x7fELF").unwrap();

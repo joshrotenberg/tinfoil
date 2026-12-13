@@ -1,4 +1,4 @@
-//! Linux x86-64 glibc backend. Distro ABI libraries stay on the host. Every
+//! Linux glibc backend. Distro ABI libraries stay on the host. Every
 //! private dependency must resolve via the importer's own declared search path.
 mod elf;
 #[cfg(test)]
@@ -27,30 +27,30 @@ pub struct Plan {
 }
 
 fn system(name: &str) -> bool {
-    matches!(
-        name,
-        "ld-linux-x86-64.so.2"
-            | "libc.so.6"
-            | "libpthread.so.0"
-            | "libdl.so.2"
-            | "libm.so.6"
-            | "librt.so.1"
-            | "libresolv.so.2"
-            | "libutil.so.1"
-            | "libgcc_s.so.1"
-            | "libstdc++.so.6"
-            | "libatomic.so.1"
-            | "libz.so.1"
-            | "libtinfo.so.6"
-            | "libncursesw.so.6"
-            | "libncurses.so.6"
-            | "libcrypto.so.3"
-            | "libssl.so.3"
-    )
+    name == Path::new(elf::INTERPRETER).file_name().unwrap()
+        || matches!(
+            name,
+            "libc.so.6"
+                | "libpthread.so.0"
+                | "libdl.so.2"
+                | "libm.so.6"
+                | "librt.so.1"
+                | "libresolv.so.2"
+                | "libutil.so.1"
+                | "libgcc_s.so.1"
+                | "libstdc++.so.6"
+                | "libatomic.so.1"
+                | "libz.so.1"
+                | "libtinfo.so.6"
+                | "libncursesw.so.6"
+                | "libncurses.so.6"
+                | "libcrypto.so.3"
+                | "libssl.so.3"
+        )
 }
 
 pub fn check_launcher(path: &Path) -> Result<()> {
-    let image = elf::read(path)?.context("expected an x86-64 ELF launcher")?;
+    let image = elf::read(path)?.context("expected an ELF launcher for this architecture")?;
     ensure!(
         image.search.is_none(),
         "launcher has a private library search path"
@@ -106,9 +106,11 @@ fn resolve(name: &str, dirs: &[PathBuf]) -> Result<Option<PathBuf>> {
                 matches!(
                     path.parent().and_then(Path::to_str),
                     Some(
-                        "/usr/lib/x86_64-linux-gnu"
+                        "/usr/lib/aarch64-linux-gnu"
+                            | "/usr/lib/x86_64-linux-gnu"
                             | "/usr/lib64"
                             | "/usr/lib"
+                            | "/lib/aarch64-linux-gnu"
                             | "/lib/x86_64-linux-gnu"
                             | "/lib64"
                             | "/lib"
@@ -170,11 +172,7 @@ impl Plan {
                 queue.push_back((source, dest, image));
             }
         }
-        ensure!(
-            !queue.is_empty(),
-            "no x86-64 ELF images in {}",
-            root.display()
-        );
+        ensure!(!queue.is_empty(), "no ELF images in {}", root.display());
         let mut resolved = BTreeMap::new();
         while let Some((file, dest, image)) = queue.pop_front() {
             let dirs = image

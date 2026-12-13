@@ -11,7 +11,9 @@ fn only_the_stock_linux_launcher_can_receive_a_bundle() {
 
     let launcher = fs::read(env!("CARGO_BIN_EXE_tinfoil-launcher")).unwrap();
     let mut host = launcher.clone();
-    host[18..20].copy_from_slice(&183u16.to_le_bytes()); // EM_AARCH64
+    let machine = u16::from_le_bytes(host[18..20].try_into().unwrap());
+    let other_machine: u16 = if machine == 62 { 183 } else { 62 };
+    host[18..20].copy_from_slice(&other_machine.to_le_bytes());
     assert!(attach(&mut host, "demo", &launch, b"payload").is_err());
 
     let mut host = launcher.clone();

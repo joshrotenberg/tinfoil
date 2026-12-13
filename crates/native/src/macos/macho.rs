@@ -1,4 +1,4 @@
-//! Inspect the arm64 slice of an image without loading or executing it.
+//! Inspect the current architecture's slice of an image without loading or executing it.
 use crate::MacOsVersion;
 use anyhow::{Context, Result, bail, ensure};
 use object::LittleEndian as Le;
@@ -9,6 +9,16 @@ use object::read::macho::{
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
+
+#[cfg(target_arch = "aarch64")]
+pub(super) const CPU_TYPE: u32 = m::CPU_TYPE_ARM64;
+#[cfg(target_arch = "x86_64")]
+pub(super) const CPU_TYPE: u32 = m::CPU_TYPE_X86_64;
+
+#[cfg(all(test, target_arch = "aarch64"))]
+const OTHER_CPU_TYPE: u32 = m::CPU_TYPE_X86_64;
+#[cfg(all(test, target_arch = "x86_64"))]
+const OTHER_CPU_TYPE: u32 = m::CPU_TYPE_ARM64;
 
 #[derive(Debug, Default)]
 pub(crate) struct Image {
@@ -37,7 +47,7 @@ fn inspect(mut file: impl Read) -> Result<Option<Image>> {
     match magic {
         m::MH_CIGAM_64 | m::FAT_MAGIC | m::FAT_MAGIC_64 => {}
         m::MH_MAGIC | m::MH_CIGAM | m::MH_MAGIC_64 | m::FAT_CIGAM | m::FAT_CIGAM_64 => {
-            bail!("expected a little-endian arm64 Mach-O image or standard universal binary")
+            bail!("expected a little-endian 64-bit Mach-O image or standard universal binary")
         }
         _ => return Ok(None),
     }
@@ -48,15 +58,15 @@ fn inspect(mut file: impl Read) -> Result<Option<Image>> {
         // Java class files and 32-bit fat headers both start with CAFEBABE.
         // A high arch count alone cannot identify a class file.
         m::FAT_MAGIC if is_class_header(&bytes[4..]) => return Ok(None),
-        m::FAT_MAGIC => arm64_slice::<FatArch32>(&bytes)?,
-        m::FAT_MAGIC_64 => arm64_slice::<FatArch64>(&bytes)?,
+        m::FAT_MAGIC => native_slice::<FatArch32>(&bytes)?,
+        m::FAT_MAGIC_64 => native_slice::<FatArch64>(&bytes)?,
         _ => &bytes,
     };
     let header = MachHeader64::<Le>::parse(slice, 0)?;
     let endian = header.endian()?;
     ensure!(
-        header.cputype(endian) == m::CPU_TYPE_ARM64,
-        "expected arm64 Mach-O image"
+        header.cputype(endian) == CPU_TYPE,
+        "Mach-O image targets a different architecture"
     );
 
     let mut image = Image {
@@ -133,13 +143,13 @@ fn inspect(mut file: impl Read) -> Result<Option<Image>> {
     Ok(Some(image))
 }
 
-fn arm64_slice<A: FatArch>(data: &[u8]) -> Result<&[u8]> {
+fn native_slice<A: FatArch>(data: &[u8]) -> Result<&[u8]> {
     let fat = MachOFatFile::<A>::parse(data)?;
     let arch = fat
         .arches()
         .iter()
-        .find(|arch| arch.cputype() == m::CPU_TYPE_ARM64)
-        .context("universal binary has no arm64 slice")?;
+        .find(|arch| arch.cputype() == CPU_TYPE)
+        .context("universal binary has no slice for this architecture")?;
     Ok(arch.data(data)?)
 }
 
@@ -236,7 +246,7 @@ mod tests {
     #[test]
     fn reads_macos_deployment_target_instead_of_sdk_or_other_platform() -> Result<()> {
         let target = |commands: &[&[u32]]| -> Result<Option<MacOsVersion>> {
-            let file = with_commands(thin(m::CPU_TYPE_ARM64, &[]), commands);
+            let file = with_commands(thin(CPU_TYPE, &[]), commands);
             Ok(inspect(file.as_slice())?.unwrap().minimum_macos)
         };
         let build = [
@@ -272,7 +282,7 @@ mod tests {
     #[test]
     fn separates_id_rpaths_and_imports_in_order() {
         let file = thin(
-            m::CPU_TYPE_ARM64,
+            CPU_TYPE,
             &[
                 (m::LC_ID_DYLIB, "@rpath/self.dylib"),
                 (m::LC_RPATH, "@loader_path/lib"),
@@ -290,13 +300,13 @@ mod tests {
     }
 
     #[test]
-    fn selects_the_arm64_slice_and_rejects_missing_architecture() {
+    fn selects_the_native_slice_and_rejects_missing_architecture() {
         let x86 = with_commands(
-            thin(m::CPU_TYPE_X86_64, &[]),
+            thin(OTHER_CPU_TYPE, &[]),
             &[&[m::LC_VERSION_MIN_MACOSX, 16, 0x0a0e00, 0x0f0000]],
         );
         let arm = with_commands(
-            thin(m::CPU_TYPE_ARM64, &[(m::LC_LOAD_DYLIB, "arm")]),
+            thin(CPU_TYPE, &[(m::LC_LOAD_DYLIB, "arm")]),
             &[&[
                 m::LC_BUILD_VERSION,
                 24,
@@ -309,12 +319,12 @@ mod tests {
         let fat = [
             m::FAT_MAGIC,
             2,
-            m::CPU_TYPE_X86_64,
+            OTHER_CPU_TYPE,
             3,
             48,
             x86.len() as u32,
             3,
-            m::CPU_TYPE_ARM64,
+            CPU_TYPE,
             0,
             48 + x86.len() as u32,
             arm.len() as u32,
@@ -343,11 +353,11 @@ mod tests {
 
     #[test]
     fn marks_single_slice_fat64_as_universal_too() {
-        let arm = thin(m::CPU_TYPE_ARM64, &[]);
+        let arm = thin(CPU_TYPE, &[]);
         let header = [
             m::FAT_MAGIC_64,
             1,
-            m::CPU_TYPE_ARM64,
+            CPU_TYPE,
             0,
             0,
             40,
@@ -368,8 +378,8 @@ mod tests {
     fn ignores_assets_but_rejects_damaged_or_foreign_images() {
         assert!(inspect(&b"FOR1...BEAM"[..]).unwrap().is_none());
         assert!(inspect(&b""[..]).unwrap().is_none());
-        assert!(inspect(thin(m::CPU_TYPE_X86_64, &[]).as_slice()).is_err());
-        let mut image = thin(m::CPU_TYPE_ARM64, &[(m::LC_LOAD_DYLIB, "foo")]);
+        assert!(inspect(thin(OTHER_CPU_TYPE, &[]).as_slice()).is_err());
+        let mut image = thin(CPU_TYPE, &[(m::LC_LOAD_DYLIB, "foo")]);
         image[40] = 1;
         assert!(inspect(image.as_slice()).is_err());
         assert!(inspect(&image[..33]).is_err());
@@ -382,7 +392,7 @@ mod tests {
         assert!(inspect(class.as_slice()).unwrap().is_none());
         // The arch count is indistinguishable from the version above. The first
         // arm64 arch entry is real, but all following entries are missing.
-        let broken: Vec<u8> = [m::FAT_MAGIC, 61, m::CPU_TYPE_ARM64, 0, 4096, 32, 3]
+        let broken: Vec<u8> = [m::FAT_MAGIC, 61, CPU_TYPE, 0, 4096, 32, 3]
             .into_iter()
             .flat_map(u32::to_be_bytes)
             .collect();

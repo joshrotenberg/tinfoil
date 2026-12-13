@@ -1,6 +1,11 @@
-//! Minimal support for thin arm64 Mach-O executables produced by Apple's linker.
+//! Minimal support for thin 64-bit Mach-O executables produced by Apple's linker.
 //! We store the bundle at the end of __LINKEDIT, before the ad hoc signature.
 use anyhow::{Context, Result, ensure};
+
+#[cfg(target_arch = "aarch64")]
+const CPU_TYPE: u32 = 0x0100_000c;
+#[cfg(target_arch = "x86_64")]
+const CPU_TYPE: u32 = 0x0100_0007;
 
 struct Layout {
     linkedit: usize,
@@ -14,8 +19,8 @@ fn word(buf: &[u8], at: usize) -> Result<u32> {
 
 fn layout(buf: &[u8], reading: bool) -> Result<Layout> {
     ensure!(
-        word(buf, 0)? == 0xfeed_facf && word(buf, 4)? == 0x0100_000c && word(buf, 12)? == 2,
-        "expected a thin macOS arm64 executable"
+        word(buf, 0)? == 0xfeed_facf && word(buf, 4)? == CPU_TYPE && word(buf, 12)? == 2,
+        "expected a thin macOS executable for this architecture"
     );
     let mut pos = 32;
     let commands_end = pos + word(buf, 20)? as usize;
