@@ -30,33 +30,37 @@ For native dependencies, `tinfoil native inspect RELEASE_DIR` lists planned copi
 
 ### Try a prebuilt tool pair
 
-Choose a successful [Prebuilt Tinfoil tools run](https://github.com/joshrotenberg/tinfoil-spike/actions?query=workflow%3A%22Prebuilt+Tinfoil+tools%22) for the commit you want to test. Each Actions artifact contains a versioned tarball and its SHA-256 checksum. These test downloads expire after 14 days. Pin the run ID and the expected tarball digest in a consumer workflow, since several commits can share a CLI version.
+Download the archive for your target and `checksums-sha256.txt` from the [v0.1.0-rc.1 prerelease](https://github.com/joshrotenberg/tinfoil-spike/releases/tag/v0.1.0-rc.1). Keep the CLI and launcher from the same archive together. In CI, pin the prerelease tag and the expected SHA-256 for the archive you download.
 
-For example, on Apple Silicon, set `RUN_ID` to the numeric ID at the end of the run URL. With an authenticated GitHub CLI, run
+On Apple Silicon, you can verify and unpack the pair with the following commands.
 
 ```sh
-tools=$(mktemp -d)
-gh run download "$RUN_ID" -R joshrotenberg/tinfoil-spike \
-  --name tinfoil-aarch64-apple-darwin --dir "$tools"
+set -e
+tinfoil_dir=$(mktemp -d)
+tag=v0.1.0-rc.1
+archive="tinfoil-${tag#v}-aarch64-apple-darwin.tar.gz"
+base="https://github.com/joshrotenberg/tinfoil-spike/releases/download/$tag"
+curl -fsSL "$base/$archive" -o "$tinfoil_dir/$archive"
+curl -fsSL "$base/checksums-sha256.txt" -o "$tinfoil_dir/checksums-sha256.txt"
 (
-  set -e
-  cd "$tools"
-  shasum -a 256 --check *.sha256
-  tar -xzf tinfoil-*.tar.gz
+  cd "$tinfoil_dir"
+  awk -v archive="$archive" '$2 == archive { print }' checksums-sha256.txt |
+    shasum -a 256 --check
+  tar -xzf "$archive"
 )
-export PATH="$tools:$PATH"
+export PATH="$tinfoil_dir:$PATH"
 tinfoil --version
 ```
 
 Choose the tools for the **release you are packaging**. Windows archives contain `tinfoil.exe` and `tinfoil-launcher.exe`. The prebuilt Linux tools package musl releases on Alpine. For glibc releases, build the pair from source on a glibc host.
 
-| Release target | Actions artifact |
+| Release target | Archive suffix |
 | --- | --- |
-| macOS arm64 | `tinfoil-aarch64-apple-darwin` |
-| macOS x86-64 | `tinfoil-x86_64-apple-darwin` |
-| Linux musl arm64 | `tinfoil-aarch64-unknown-linux-musl` |
-| Linux musl x86-64 | `tinfoil-x86_64-unknown-linux-musl` |
-| Windows x86-64 | `tinfoil-x86_64-pc-windows-msvc` |
+| macOS arm64 | `aarch64-apple-darwin.tar.gz` |
+| macOS x86-64 | `x86_64-apple-darwin.tar.gz` |
+| Linux musl arm64 | `aarch64-unknown-linux-musl.tar.gz` |
+| Linux musl x86-64 | `x86_64-unknown-linux-musl.tar.gz` |
+| Windows x86-64 | `x86_64-pc-windows-msvc.tar.gz` |
 
 ### Try the included demo
 
