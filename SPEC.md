@@ -156,10 +156,24 @@ The maximum is a conservative lower bound for running the whole set of files. An
 
 On the development Mac, the launcher alone declared 11.0. The hexpm-mcp payload required 27.0 because of ERTS and OpenSSL. Exqlite and Rustler both required 27.2, set by `sqlite3_nif.so` and the two external fixture libraries respectively. The [workflow](.github/workflows/macos-portability.yml) builds its own artifacts on macOS 26 and checks the actual versions against an explicit 26.0 baseline. The fixture build sets `MACOSX_DEPLOYMENT_TARGET` to match. ERTS and OpenSSL come from Homebrew bottles and keep their original targets. The [runtime job](scripts/portable.sh) then exercises those artifacts on a separate runner with Homebrew access blocked.
 
+## Prebuilt tools and the first consumer
+
+**15 December 2026.** The [tool build](https://github.com/joshrotenberg/tinfoil-spike/actions/runs/49725084321) produced five tarballs of 1.08–1.42 MB. Each contains the CLI and launcher built together for one target. The [hexpm-mcp rehearsal](https://github.com/joshrotenberg/hexpm-mcp/actions/runs/49725386564) downloaded each pair by run ID and target, checked a SHA-256 pinned in the consumer, and packed an ordinary Mix tarball. The consumer needed no Rust compilation. [Installation instructions](SPIKE.md#try-a-prebuilt-tool-pair)
+
+| README promise | Evidence | Remaining work |
+| --- | --- | --- |
+| Install the packager once per target | The downloaded pair worked on Apple Silicon, Intel macOS, both Linux musl architectures and Windows x86-64. | Publish durable, versioned downloads with provenance. Actions artifacts expire in 14 days. The glibc packer still requires a source build. |
+| Give users a runnable file | Each executable served 24 MCP tools and completed a live HTTPS lookup. Both Linux architectures ran on Alpine and Ubuntu. Both macOS builds declared a 14.0 minimum and ran on macOS 15 with Homebrew blocked. | Run on macOS 14 itself and test a signed, notarized download under quarantine. |
+| Keep existing installers | The shell and PowerShell installers verified the archives and replaced a placeholder executable in CI. On Apple Silicon, the shell installer also upgraded a real Burrito 0.3.10 installation to the 0.3.11 candidate and rolled back. Switching between both 0.3.11 builds worked in the same install directory. | Exercise the published download and upgrade path when a release is authorized. The rehearsal used local copies of the assets. |
+
+Combining the five checksums exposed a Windows CRLF terminator that Unix `shasum` read as part of the filename. The [cutover PR](https://github.com/joshrotenberg/hexpm-mcp/pull/108) now writes LF on every target and verifies the combined manifest in a read-only job before publication.
+
+The Windows ZIP contained 19 ERTS debug symbol files. A [Windows-only experiment](https://github.com/joshrotenberg/hexpm-mcp/actions/runs/49726153144) moved `erts-*/bin/*.pdb` out of a staged copy and packed it again. The executable fell from 39,209,517 to 16,707,828 bytes and passed the same runtime and installer tests. The resulting ZIP was 16.1 MB. The experiment used the stock packer. A Windows equivalent of Linux's `--strip-debug` could make this a packaging option.
+
 ## Work after the spike
 
 1. **Verify portability.** Repeat the hexpm-mcp live test on a clean Mac without Homebrew. Exercise target-specific shared libraries, runtime configuration and NIFs on that machine. Validate signed downloads under quarantine before promising macOS distribution.
-2. **Ship the packager.** Distribute the CLI with a matching prebuilt launcher so a release pipeline can install the pair and run `tinfoil pack`. Define compatibility checks, bounded extraction, cache ownership, cleanup and a signing policy before using untrusted artifacts.
+2. **Ship the packager.** Give the tested CLI and launcher archives stable release URLs and checksums. Define compatibility checks, bounded extraction, cache ownership, cleanup and a signing policy before using untrusted artifacts.
 3. **Add targets one at a time.** Build on matching native CI runners. Verify the ERTS, ABI and native libraries on each target. Treat Windows process behavior, PE signing, glibc compatibility and macOS notarization as separate engineering tasks. Defer hosted ERTS downloads and cross-compilation.
 4. **Integrate with existing distribution workflows.** Pass the executable from `pack` to Tinfoil’s publishing and installer pipeline. Exercise the migration gate above before switching existing users. Publishing requires a separate explicit action.
 
