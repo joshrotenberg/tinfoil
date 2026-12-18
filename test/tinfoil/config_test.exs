@@ -53,7 +53,7 @@ defmodule Tinfoil.ConfigTest do
       assert config.ci.alpine_image ==
                "elixir:#{running_elixir_minor()}-otp-#{System.otp_release()}-alpine"
 
-      assert Regex.regex?(config.prerelease_pattern)
+      assert is_struct(config.prerelease_pattern, Regex)
       assert "v1.0.0-rc.1" =~ config.prerelease_pattern
       refute "v1.0.0" =~ config.prerelease_pattern
     end

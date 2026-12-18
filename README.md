@@ -9,7 +9,7 @@ Release automation for Elixir CLIs. Tag a version, tinfoil ships single-file exe
 
 tinfoil packs the release that `mix release` already builds into one
 executable with a small Rust launcher. The packer lives in
-[`packer/`](packer/README.md) and also works without Mix. tinfoil 0.3
+[`packer/`](https://github.com/joshrotenberg/tinfoil/blob/main/packer/README.md) and also works without Mix. tinfoil 0.3
 replaces the Burrito-based 0.2 line; Burrito was archived in November
 2026.
 
@@ -42,6 +42,19 @@ a full working project.
 > release binaries. Defaults and target strategies are still evolving -- pin
 > to an exact minor version if you need stability.
 
+## Install
+
+Add tinfoil to `mix.exs`. It must compile in prod, because the
+generated workflow runs `MIX_ENV=prod mix tinfoil.build`:
+
+```elixir
+def deps do
+  [
+    {:tinfoil, "~> 0.2.22", runtime: false} # x-release-please-version
+  ]
+end
+```
+
 ## Quick start
 
 On a fresh `mix new` project:
@@ -72,6 +85,19 @@ Full docs live on [hexdocs.pm/tinfoil](https://hexdocs.pm/tinfoil):
 | [Distribution](https://hexdocs.pm/tinfoil/distribution.html) | Homebrew, Scoop, installers, prerelease handling, attestations. |
 | [Automatic releases with release-please](https://hexdocs.pm/tinfoil/release_please.html) | Wiring release-please to tinfoil; the `GITHUB_TOKEN` gotcha and three fixes. |
 | [Mix tasks](https://hexdocs.pm/tinfoil/mix_tasks.html) | Task reference. |
+
+## Development
+
+```sh
+mix deps.get
+mix quality          # audit, format, compile -Werror, credo --strict, tests
+mix quality.types    # Dialyzer
+mix docs --warnings-as-errors
+```
+
+CI runs the same commands. The Rust packer in `packer/` has its own
+workflows; see its README. Agents and contributors: see
+[AGENTS.md](https://github.com/joshrotenberg/tinfoil/blob/main/AGENTS.md).
 
 ## Related projects
 
