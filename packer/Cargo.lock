@@ -459,7 +459,7 @@ dependencies = [
  "anyhow",
  "tempfile",
  "tinfoil-runtime",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
