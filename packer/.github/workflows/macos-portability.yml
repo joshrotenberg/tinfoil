@@ -1,0 +1,79 @@
+name: macOS bundle portability
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build five arm64 bundles
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      TINFOIL_MIN_MACOS: '26.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install OTP, Elixir and Rebar3 from Homebrew
+        run: |
+          sw_vers
+          test "$(uname -m)" = arm64
+          brew install elixir rebar3
+          elixir --version
+          rebar3 version
+          rustc --version
+          mix local.hex --force
+          mix local.rebar --force
+          otool -L "$(brew --prefix erlang)"/lib/erlang/lib/crypto-*/priv/lib/crypto.so | tee "$RUNNER_TEMP/crypto.txt"
+          grep -F '/lib/libcrypto.4.dylib ' "$RUNNER_TEMP/crypto.txt"
+      - name: Test the packer, stock launcher and native inspector
+        run: ./scripts/smoke.sh
+      - name: Build from fresh Mix project roots
+        run: ./scripts/build.sh
+      - name: Pack the hexpm-mcp Mix release tarball with Homebrew OpenSSL
+        run: |
+          repo="$RUNNER_TEMP/hexpm-mcp"
+          git clone --depth 1 --branch v0.3.10 https://github.com/joshrotenberg/hexpm-mcp.git "$repo"
+          ./scripts/hexpm.sh "$repo"
+      - name: Bundle the Exqlite and Rustler fixtures
+        run: MACOSX_DEPLOYMENT_TARGET="$TINFOIL_MIN_MACOS" ./scripts/native.sh
+      - name: Bundle the Mix service and the Relx HTTPS service
+        run: ./scripts/service.sh --build-only
+      - name: Archive only the executables and runtime probes
+        run: |
+          COPYFILE_DISABLE=1 tar -cf portability.tar \
+            dist/hexpm_mcp dist/exqlite_demo dist/rustler_demo \
+            dist/mix_service dist/rebar_service \
+            scripts/portable.sh scripts/check_hexpm.py \
+            scripts/service-portable.sh scripts/check_services.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-arm64-portability
+          path: portability.tar
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  portable:
+    name: Run without Homebrew access
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-arm64-portability
+      - name: Verify signatures, sandbox isolation, both NIFs and live Hex TLS
+        run: |
+          sw_vers
+          test "$(uname -m)" = arm64
+          /usr/bin/tar -xf portability.tar
+          /bin/bash scripts/portable.sh dist
+      - name: Start both services and verify Relx HTTPS with Homebrew blocked
+        run: /bin/bash scripts/service-portable.sh dist

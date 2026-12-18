@@ -1,0 +1,77 @@
+name: Linux bundle portability
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build three x86-64 glibc bundles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          otp-version: '29'
+          elixir-version: '1.20'
+      - name: Install ELF tooling and check the build environment
+        run: |
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends binutils patchelf
+          elixir --version
+          rustc --version
+          patchelf --version
+      - name: Test the packer, stock launcher and ELF inspector
+        run: ./scripts/smoke.sh
+      - name: Build from fresh Mix project roots
+        run: ./scripts/build.sh
+      - name: Pack the hexpm-mcp Mix release tarball
+        run: |
+          repo="$RUNNER_TEMP/hexpm-mcp"
+          git clone --depth 1 --branch v0.3.10 https://github.com/joshrotenberg/hexpm-mcp.git "$repo"
+          ./scripts/hexpm.sh "$repo"
+      - name: Bundle Exqlite and Rustler and verify ELF relocation
+        run: ./scripts/native.sh
+      - name: Archive only the executables and runtime probes
+        run: |
+          tar -cf portability.tar \
+            dist/hexpm_mcp dist/exqlite_demo dist/rustler_demo \
+            scripts/portable.sh scripts/check_hexpm.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-x86_64-gnu-portability
+          path: portability.tar
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  portable:
+    name: Run without a BEAM installation or build tools
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-x86_64-gnu-portability
+      - name: Verify both NIFs and live Hex TLS in a clean Ubuntu container
+        run: |
+          mkdir runtime
+          tar -xf portability.tar -C runtime
+          docker build -t tinfoil-runtime - <<'DOCKERFILE'
+          FROM ubuntu:24.04
+          RUN apt-get update && apt-get install -y --no-install-recommends \
+              ca-certificates python3 libstdc++6 libtinfo6 libssl3t64 zlib1g
+          DOCKERFILE
+          docker run --rm --user nobody --read-only --tmpfs /tmp:exec,mode=1777 \
+            --volume "$PWD/runtime:/artifacts:ro" --workdir /artifacts \
+            tinfoil-runtime /bin/bash scripts/portable.sh dist

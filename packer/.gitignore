@@ -1,0 +1,8 @@
+/target/
+/dist/
+/examples/*/dist/
+/examples/demo/_build/
+/examples/demo/erl_crash.dump
+.DS_Store
+
+/.claude/
