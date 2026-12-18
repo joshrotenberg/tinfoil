@@ -1,0 +1,5 @@
+/_build/
+/deps/
+/priv/native/
+/native/rustler_demo/target/
+/erl_crash.dump

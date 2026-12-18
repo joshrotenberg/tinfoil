@@ -1,0 +1,21 @@
+[package]
+name = "tinfoil-runtime"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+sha2 = "0.10"
+tar = "0.4"
+tempfile = "3.27"
+zstd = "0.13"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+object = { version = "0.37.3", default-features = false, features = ["read_core", "elf", "std", "unaligned"] }
+
+[target.'cfg(windows)'.dependencies]
+object = { version = "0.37.3", default-features = false, features = ["read_core", "pe", "std", "unaligned"] }
+
+[target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
+walkdir = "2"

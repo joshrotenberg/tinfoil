@@ -7,6 +7,11 @@
 
 Release automation for [Burrito](https://github.com/burrito-elixir/burrito)-based Elixir CLIs. Tag a version, tinfoil ships the binaries.
 
+> **Moving off Burrito.** Burrito was archived in November 2026. tinfoil
+> 0.3 packs an already-assembled release with its own Rust packer, which now
+> lives in [`packer/`](packer/README.md). Its earlier history is in the
+> archived `tinfoil-spike` repo. The Mix tasks below still describe 0.2 until 0.3 lands.
+
 ## What you get
 
 A pushed `v*` tag produces:

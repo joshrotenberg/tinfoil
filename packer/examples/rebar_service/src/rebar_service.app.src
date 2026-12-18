@@ -1,0 +1,8 @@
+{application, rebar_service,
+ [{description, "Foreground Relx service fixture"},
+  {vsn, "0.1.0"},
+  {registered, []},
+  {mod, {rebar_service, []}},
+  {applications, [kernel, stdlib, ssl]},
+  {env, []},
+  {modules, []}]}.

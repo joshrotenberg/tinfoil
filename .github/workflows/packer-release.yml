@@ -1,0 +1,53 @@
+name: Packer release
+
+on:
+  push:
+    tags: ['packer-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/packer-tools.yml
+
+  release:
+    name: Publish the packer release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tinfoil-*
+          path: dist
+          merge-multiple: true
+      - name: Check the tag against the packaged version and combine checksums
+        working-directory: dist
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#packer-v}
+          count=$(ls tinfoil-"$version"-*.tar.gz | wc -l)
+          test "$count" -eq 5 || { echo "expected 5 archives for $version, found $count"; ls; exit 1; }
+          sha256sum --check *.sha256
+          cat *.sha256 | tr -d '\r' | sort -k2 > checksums-sha256.txt
+          rm *.sha256
+          cat checksums-sha256.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/tinfoil-*.tar.gz
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=
+          if [[ "${TAG#packer-v}" == *-* ]]; then prerelease=--prerelease; fi
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Tinfoil packer ${TAG#packer-v}" $prerelease \
+            --notes "Prebuilt Tinfoil packer and launcher for five targets. Verify with checksums-sha256.txt or \`gh attestation verify\`."

@@ -1,0 +1,1 @@
+[{rebar_service, [{message, "${TINFOIL_SERVICE_MESSAGE}"}]}].

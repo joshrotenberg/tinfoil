@@ -1,0 +1,17 @@
+[package]
+name = "tinfoil-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+object = { version = "0.37.3", default-features = false, features = ["read", "std"] }
+tempfile = "3.27"
+walkdir = "2"
+
+[target.'cfg(unix)'.dependencies]
+pathdiff = "0.2"
+
+[target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
+tinfoil-runtime = { path = "../runtime" }

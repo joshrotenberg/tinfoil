@@ -1,0 +1,6 @@
+[workspace]
+resolver = "3"
+members = ["crates/cli", "crates/native", "crates/runtime", "crates/launcher"]
+
+[profile.release]
+strip = true
