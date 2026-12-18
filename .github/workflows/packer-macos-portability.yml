@@ -3,7 +3,13 @@ name: macOS bundle portability
 on:
   push:
     branches: [main]
+    paths:
+      - .github/workflows/packer-macos-portability.yml
+      - packer/**
   pull_request:
+    paths:
+      - .github/workflows/packer-macos-portability.yml
+      - packer/**
   workflow_dispatch:
 
 permissions:
@@ -14,6 +20,9 @@ jobs:
     name: Build five arm64 bundles
     runs-on: macos-26
     timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: packer
     env:
       TINFOIL_MIN_MACOS: '26.0'
     steps:
@@ -55,7 +64,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-arm64-portability
-          path: portability.tar
+          path: packer/portability.tar
           if-no-files-found: error
           retention-days: 3
           compression-level: 0
