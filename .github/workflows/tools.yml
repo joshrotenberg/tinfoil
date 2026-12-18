@@ -1,0 +1,81 @@
+name: Prebuilt Tinfoil tools
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/tools.yml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/**
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Package ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            runner: macos-26
+          - target: x86_64-apple-darwin
+            runner: macos-26-intel
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install musl build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+          rustup target add "$TARGET"
+      - name: Build the packer and matching launcher
+        run: |
+          case "$RUNNER_OS" in
+            Windows|Linux) export RUSTFLAGS="-C target-feature=+crt-static" ;;
+            macOS) export MACOSX_DEPLOYMENT_TARGET=14.0 ;;
+          esac
+          cargo build --release --locked --workspace --target "$TARGET"
+      - name: Archive and check the installed pair
+        run: |
+          suffix=
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
+          bin="target/$TARGET/release"
+          version=$("$bin/tinfoil$suffix" --version)
+          archive="tinfoil-${version#tinfoil }-$TARGET.tar.gz"
+          mkdir dist installed
+          COPYFILE_DISABLE=1 tar -czf "dist/$archive" -C "$bin" "tinfoil$suffix" "tinfoil-launcher$suffix"
+          tar -xzf "dist/$archive" -C installed
+          test -x "installed/tinfoil-launcher$suffix"
+          "installed/tinfoil$suffix" --version
+          cd dist
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            shasum -a 256 "$archive" > "$archive.sha256"
+          else
+            sha256sum "$archive" > "$archive.sha256"
+          fi
+          cat "$archive.sha256" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tinfoil-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

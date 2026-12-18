@@ -11,7 +11,7 @@ use tinfoil_native::Plan;
 use tinfoil_runtime::Bundle;
 
 #[derive(Parser)]
-#[command(about = "Bundle a BEAM application for the current platform")]
+#[command(version, about = "Bundle a BEAM application for the current platform")]
 struct Cli {
     #[command(subcommand)]
     action: Action,
