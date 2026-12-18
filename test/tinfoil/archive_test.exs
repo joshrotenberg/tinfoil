@@ -7,7 +7,7 @@ defmodule Tinfoil.ArchiveTest do
     @tag :tmp_dir
     test "creates a gzipped tar with the binary renamed to the app name", %{tmp_dir: tmp} do
       binary_path = Path.join(tmp, "woof_macos_m1")
-      File.write!(binary_path, "fake-burrito-binary-bytes")
+      File.write!(binary_path, "fake-packed-binary-bytes")
 
       output_dir = Path.join(tmp, "out")
 
@@ -29,13 +29,13 @@ defmodule Tinfoil.ArchiveTest do
 
       extracted = Path.join(extract_dir, "woof")
       assert File.exists?(extracted)
-      assert File.read!(extracted) == "fake-burrito-binary-bytes"
+      assert File.read!(extracted) == "fake-packed-binary-bytes"
     end
 
     @tag :tmp_dir
     test "extracted binary preserves executable mode (0755)", %{tmp_dir: tmp} do
       # Source binary intentionally non-executable to prove tar_gz forces
-      # the mode up — Burrito's real output is 0755, but tinfoil shouldn't
+      # the mode up — the packer's real output is 0755, but tinfoil shouldn't
       # trust that and should emit an executable archive entry regardless.
       binary_path = Path.join(tmp, "woof_linux")
       File.write!(binary_path, "not-executable-at-source")

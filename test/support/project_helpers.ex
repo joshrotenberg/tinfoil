@@ -2,24 +2,10 @@ defmodule Tinfoil.ProjectHelpers do
   @moduledoc false
 
   @doc """
-  A minimal Burrito releases block with all four tinfoil targets using
-  tinfoil's own atom names, so `burrito_name == tinfoil target atom` in
-  default-case assertions.
+  A plain releases block. tinfoil only reads the release name from it.
   """
   def default_releases do
-    [
-      my_cli: [
-        steps: [:assemble],
-        burrito: [
-          targets: [
-            darwin_arm64: [os: :darwin, cpu: :aarch64],
-            darwin_x86_64: [os: :darwin, cpu: :x86_64],
-            linux_x86_64: [os: :linux, cpu: :x86_64],
-            linux_arm64: [os: :linux, cpu: :aarch64]
-          ]
-        ]
-      ]
-    ]
+    [my_cli: [steps: [:assemble]]]
   end
 
   @doc """

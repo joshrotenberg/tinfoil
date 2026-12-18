@@ -4,8 +4,9 @@ defmodule Mix.Tasks.Tinfoil.Build do
   @moduledoc """
   Build a single tinfoil target end-to-end.
 
-  Runs `mix release` with the appropriate `BURRITO_TARGET` for the
-  requested target, then tars and checksums the output. Designed to
+  Runs `mix release`, packs the release into one executable with the
+  Tinfoil packer, then archives and checksums it. The target must match
+  the machine running the build: the packer does not cross-compile. Designed to
   be called once per CI matrix entry — the generated workflow invokes
   it that way.
 
@@ -17,8 +18,8 @@ defmodule Mix.Tasks.Tinfoil.Build do
   ## Flags
 
     * `--target`       — required, the tinfoil target atom to build
-    * `--skip-release` — skip `mix release` and package an existing
-                         `burrito_out/<app>_<burrito_name>` binary
+    * `--skip-release` — skip `mix release` and pack the release already
+                         assembled in `_build/<env>/rel/<name>`
     * `--output-dir`   — directory for the archive (default `_tinfoil`)
     * `--tag`          — the release tag to check mix.exs against, e.g.
                          `v1.2.3`. Defaults to `GITHUB_REF_NAME`. Needed

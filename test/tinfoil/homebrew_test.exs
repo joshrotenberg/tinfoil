@@ -68,12 +68,7 @@ defmodule Tinfoil.HomebrewTest do
   defp build_config(extra_tinfoil \\ []) do
     releases = [
       my_cli: [
-        burrito: [
-          targets: [
-            darwin_arm64: [os: :darwin, cpu: :aarch64],
-            linux_x86_64: [os: :linux, cpu: :x86_64]
-          ]
-        ]
+        steps: [:assemble]
       ]
     ]
 
@@ -340,7 +335,7 @@ defmodule Tinfoil.HomebrewTest do
     end
 
     test "errors when homebrew is not enabled" do
-      releases = [my_cli: [burrito: [targets: [darwin_arm64: [os: :darwin, cpu: :aarch64]]]]]
+      releases = [my_cli: [steps: [:assemble]]]
 
       project = [
         app: :my_cli,

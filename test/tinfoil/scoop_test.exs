@@ -55,12 +55,7 @@ defmodule Tinfoil.ScoopTest do
   defp build_config(extra_tinfoil \\ []) do
     releases = [
       my_cli: [
-        burrito: [
-          targets: [
-            windows_x86_64: [os: :windows, cpu: :x86_64],
-            linux_x86_64: [os: :linux, cpu: :x86_64]
-          ]
-        ]
+        steps: [:assemble]
       ]
     ]
 
@@ -234,7 +229,7 @@ defmodule Tinfoil.ScoopTest do
     end
 
     test "errors when scoop isn't enabled" do
-      releases = [my_cli: [burrito: [targets: [windows_x86_64: [os: :windows, cpu: :x86_64]]]]]
+      releases = [my_cli: [steps: [:assemble]]]
 
       project = [
         app: :my_cli,

@@ -9,20 +9,23 @@ defmodule Tinfoil.Config do
           app: :my_cli,
           version: "0.1.0",
           tinfoil: [
-            targets: [:darwin_arm64, :linux_x86_64]
+            targets: [:darwin_arm64, :linux_x86_64],
+            start: [entry: MyCli.CLI]
           ]
         ]
       end
 
-  Everything except `:targets` has a default. `Tinfoil.Config.load/1`
+  Everything except `:targets` has a default. `:start`, `:min_macos`,
+  `:strip_debug` and `:allow` shape the packed executable; see
+  `Tinfoil.Packer.pack_args/4`. `Tinfoil.Config.load/1`
   returns a fully-resolved `%Tinfoil.Config{}` struct, merging user
   values with defaults and inferring values from the surrounding mix
   project where possible.
   """
 
-  alias Tinfoil.{Burrito, Target}
+  alias Tinfoil.Target
 
-  @enforce_keys [:app, :version, :targets, :burrito_names]
+  @enforce_keys [:app, :version, :targets]
   defstruct [
     :app,
     :version,
@@ -30,7 +33,7 @@ defmodule Tinfoil.Config do
     :homepage_url,
     :license,
     :targets,
-    :burrito_names,
+    :pack,
     archive_name: "{app}-{version}-{target}",
     archive_format: :tar_gz,
     trigger: :tag_push,
@@ -47,8 +50,7 @@ defmodule Tinfoil.Config do
     ci: %{
       provider: :github_actions,
       elixir_version: "1.19",
-      otp_version: "28",
-      zig_version: "0.16.0"
+      otp_version: "28"
     }
   ]
 
@@ -59,7 +61,7 @@ defmodule Tinfoil.Config do
           homepage_url: String.t() | nil,
           license: String.t() | nil,
           targets: [Target.target()],
-          burrito_names: %{Target.target() => atom()},
+          pack: keyword(),
           archive_name: String.t(),
           archive_format: :tar_gz | :zip,
           trigger: :tag_push | :release_published | :workflow_call,
@@ -99,8 +101,7 @@ defmodule Tinfoil.Config do
          {:ok, prerelease_pattern} <- fetch_prerelease_pattern(tinfoil),
          {:ok, homebrew} <- fetch_homebrew(tinfoil, project),
          {:ok, scoop} <- fetch_scoop(tinfoil, project),
-         {:ok, burrito_targets} <- Burrito.extract_targets(project, app),
-         {:ok, burrito_names} <- Burrito.resolve_all(targets, burrito_targets, extra_targets) do
+         {:ok, pack} <- fetch_pack(tinfoil) do
       config = %__MODULE__{
         app: app,
         version: Keyword.fetch!(project, :version),
@@ -108,7 +109,7 @@ defmodule Tinfoil.Config do
         homepage_url: Keyword.get(project, :homepage_url),
         license: extract_license(project),
         targets: targets,
-        burrito_names: burrito_names,
+        pack: pack,
         archive_name: archive_name,
         archive_format: archive_format,
         trigger: trigger,
@@ -267,6 +268,38 @@ defmodule Tinfoil.Config do
   # try to create a release that already exists, and `--attach` under
   # `:tag_push` races whatever creates it. `Tinfoil.Generator` derives
   # the publish flags from this key so the two can't drift apart.
+  # Options that shape the packed executable. They are handed to
+  # `Tinfoil.Packer.pack_args/4` unchanged, so validate their shape here,
+  # where the error message can name the config key.
+  defp fetch_pack(tinfoil) do
+    pack = Keyword.take(tinfoil, [:start, :min_macos, :strip_debug, :allow])
+
+    Enum.reduce_while(pack, {:ok, pack}, fn {key, value}, acc ->
+      case validate_pack_option(key, value) do
+        :ok -> {:cont, acc}
+        {:error, expected} -> {:halt, {:error, {:invalid_pack_option, key, value, expected}}}
+      end
+    end)
+  end
+
+  defp validate_pack_option(:start, [{:entry, mod}]) when is_atom(mod) or is_binary(mod), do: :ok
+  defp validate_pack_option(:start, [{:application, app}]) when is_atom(app), do: :ok
+  defp validate_pack_option(:start, [{:service, kind}]) when kind in [:mix, :relx], do: :ok
+
+  defp validate_pack_option(:start, _),
+    do: {:error, "[entry: Module], [application: :app] or [service: :mix | :relx]"}
+
+  defp validate_pack_option(:min_macos, v) when is_binary(v), do: :ok
+  defp validate_pack_option(:min_macos, _), do: {:error, ~s(a version string such as "14.0")}
+  defp validate_pack_option(:strip_debug, v) when is_boolean(v), do: :ok
+  defp validate_pack_option(:strip_debug, _), do: {:error, "a boolean"}
+
+  defp validate_pack_option(:allow, v) when is_list(v) do
+    if Enum.all?(v, &is_binary/1), do: :ok, else: {:error, "a list of directory strings"}
+  end
+
+  defp validate_pack_option(:allow, _), do: {:error, "a list of directory strings"}
+
   defp fetch_trigger(tinfoil) do
     trigger = Keyword.get(tinfoil, :trigger, :tag_push)
 
@@ -461,11 +494,18 @@ defmodule Tinfoil.Config do
     defaults = %{
       provider: :github_actions,
       elixir_version: infer_elixir_version(),
-      otp_version: infer_otp_version(),
-      zig_version: infer_zig_version()
+      otp_version: infer_otp_version()
     }
 
-    Map.merge(defaults, Map.new(user))
+    merged = Map.merge(defaults, Map.new(user))
+
+    # The official Elixir image for Alpine builds, matching the pinned
+    # versions unless the project names its own image.
+    Map.put_new(
+      merged,
+      :alpine_image,
+      "elixir:#{merged.elixir_version}-otp-#{merged.otp_version}-alpine"
+    )
   end
 
   # The running Elixir version as "MAJOR.MINOR", for erlef/setup-beam.
@@ -492,30 +532,6 @@ defmodule Tinfoil.Config do
       [_, version] -> version
       _ -> @fallback_elixir_version
     end
-  end
-
-  # Try to read Burrito's required Zig version via Burrito.get_versions/0.
-  # Falls back to a hardcoded default when Burrito isn't loaded (e.g. in
-  # tinfoil's own test suite).
-  #
-  # NOTE the fully-qualified `Elixir.Burrito`. This module aliases
-  # `Tinfoil.Burrito`, so a bare `Burrito` here resolves to *that*, which
-  # loads fine and does not export `get_versions/0` -- meaning the guard
-  # was always false and this always returned the fallback. Keep the
-  # `Elixir.` prefix; the alias cannot capture it.
-  @fallback_zig_version "0.16.0"
-
-  defp infer_zig_version do
-    if Code.ensure_loaded?(Elixir.Burrito) and
-         function_exported?(Elixir.Burrito, :get_versions, 0) do
-      # Burrito is not a dep of tinfoil; apply/3 avoids a compile-time warning.
-      # credo:disable-for-next-line Credo.Check.Refactor.Apply
-      apply(Elixir.Burrito, :get_versions, []).zig |> Version.to_string()
-    else
-      @fallback_zig_version
-    end
-  rescue
-    _ -> @fallback_zig_version
   end
 
   # Read OTP major version from the running system. System.otp_release/0
@@ -620,82 +636,13 @@ defmodule Tinfoil.Config do
       ":tinfoil :homebrew :auth #{inspect(auth)} is not supported. " <>
         "Valid values: #{inspect(@valid_homebrew_auth)}."
 
-  defp format_error(:release_opts_not_keyword_list),
-    do: "the selected release's options block is not a keyword list"
+  defp format_error({:invalid_pack_option, key, value, expected}),
+    do: ":tinfoil :#{key} #{inspect(value)} is not valid. Expected #{expected}."
 
-  defp format_error(:missing_releases) do
-    """
-    no :releases block found in mix.exs. tinfoil needs a Burrito release config to
-    know what to build. Either run
-
-        mix tinfoil.init --install
-
-    to scaffold one, or paste something like:
-
-    #{burrito_snippet()}
-    """
-  end
-
-  defp format_error(:releases_empty_or_invalid),
-    do: ":releases must be a non-empty keyword list of release configurations"
-
-  defp format_error(:missing_burrito_in_release) do
-    """
-    the selected release has no :burrito key. Add a burrito: [...] block inside
-    the release options, e.g.
-
-    #{burrito_snippet()}
-    """
-  end
-
-  defp format_error(:burrito_not_keyword_list),
-    do: ":burrito must be a keyword list"
-
-  defp format_error(:missing_burrito_targets) do
-    """
-    :burrito block has no :targets list. Each tinfoil target needs a matching
-    Burrito entry, e.g.
-
-        burrito: [
-          targets: [
-            darwin_arm64: [os: :darwin, cpu: :aarch64],
-            linux_x86_64: [os: :linux, cpu: :x86_64]
-          ]
-        ]
-    """
-  end
-
-  defp format_error(:burrito_targets_empty_or_invalid),
-    do: ":burrito :targets must be a non-empty keyword list"
-
-  defp format_error(:burrito_targets_malformed) do
-    """
-    :burrito :targets entries must be `name: [os: atom, cpu: atom]`. Example:
-
-        burrito: [
-          targets: [
-            darwin_arm64: [os: :darwin, cpu: :aarch64],
-            linux_x86_64: [os: :linux, cpu: :x86_64]
-          ]
-        ]
-    """
-  end
-
-  defp format_error({:invalid_burrito_target, name}),
+  defp format_error({:extra_target_bad_toolchain, name, toolchain}),
     do:
-      "Burrito target #{inspect(name)} is missing :os or :cpu — " <>
-        "each target must be `name: [os: atom, cpu: atom]`"
-
-  defp format_error({:multiple_releases_no_match, names, app}),
-    do:
-      "multiple releases in mix.exs (#{inspect(names)}) but none named #{inspect(app)}. " <>
-        "Either name a release after the app or keep a single release."
-
-  defp format_error({:no_matching_burrito_target, target, spec}) do
-    "tinfoil target #{inspect(target)} has no matching Burrito target " <>
-      "(looking for [os: #{inspect(spec.burrito_os)}, cpu: #{inspect(spec.burrito_cpu)}]). " <>
-      "Add a matching entry to your :burrito :targets in mix.exs."
-  end
+      ":tinfoil :extra_targets #{inspect(name)} has toolchain #{inspect(toolchain)}. " <>
+        "Valid toolchains: #{inspect(Target.toolchains())}."
 
   defp format_error({:extra_targets_not_map, v}),
     do: ":tinfoil :extra_targets must be a map, got: #{inspect(v)}"
@@ -714,7 +661,8 @@ defmodule Tinfoil.Config do
   defp format_error({:extra_target_missing_keys, name, missing}),
     do:
       ":tinfoil :extra_targets #{inspect(name)} is missing required keys: #{inspect(missing)}. " <>
-        "Each extra target needs :runner, :burrito_os, :burrito_cpu, :triple, :archive_ext, :os_family."
+        "Each extra target needs :runner, :triple, :archive_ext and :os_family " <>
+        "(and optionally :toolchain)."
 
   defp format_error({:invalid_prerelease_pattern, value}),
     do:
@@ -751,22 +699,4 @@ defmodule Tinfoil.Config do
         "a path string or `%{source: \"...\", dest: \"...\"}`."
 
   defp format_error(other), do: "invalid tinfoil config: #{inspect(other)}"
-
-  defp burrito_snippet do
-    """
-        releases: [
-          my_cli: [
-            steps: [:assemble, &Burrito.wrap/1],
-            burrito: [
-              targets: [
-                darwin_arm64: [os: :darwin, cpu: :aarch64],
-                darwin_x86_64: [os: :darwin, cpu: :x86_64],
-                linux_x86_64:  [os: :linux,  cpu: :x86_64],
-                linux_arm64:   [os: :linux,  cpu: :aarch64]
-              ]
-            ]
-          ]
-        ]\
-    """
-  end
 end

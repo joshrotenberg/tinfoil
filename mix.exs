@@ -50,8 +50,8 @@ defmodule Tinfoil.MixProject do
   end
 
   defp description do
-    "Distribution automation for Burrito-based Elixir CLIs. " <>
-      "Generate CI workflows, GitHub Releases, Homebrew formulas, and installer scripts."
+    "Package BEAM releases as single executables and ship them: " <>
+      "CI workflows, GitHub Releases, Homebrew formulas, Scoop manifests and installers."
   end
 
   defp package do
@@ -97,11 +97,13 @@ defmodule Tinfoil.MixProject do
           Tinfoil.Publish
         ],
         Integration: [
-          Tinfoil.Burrito,
+          Tinfoil.Packer,
           Tinfoil.Generator
         ],
         "Mix tasks": [
           Mix.Tasks.Tinfoil.Init,
+          Mix.Tasks.Tinfoil.Install,
+          Mix.Tasks.Tinfoil.Pack,
           Mix.Tasks.Tinfoil.Generate,
           Mix.Tasks.Tinfoil.Plan,
           Mix.Tasks.Tinfoil.Build,

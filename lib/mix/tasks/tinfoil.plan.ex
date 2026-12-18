@@ -78,7 +78,7 @@ defmodule Mix.Tasks.Tinfoil.Plan do
 
       warnings ->
         Mix.shell().info("")
-        Mix.shell().info("  NIF warnings (may not cross-compile cleanly):")
+        Mix.shell().info("  Native code (check the packed binary on a clean machine):")
 
         Enum.each(warnings, &print_warning/1)
     end
@@ -109,10 +109,10 @@ defmodule Mix.Tasks.Tinfoil.Plan do
   defp target_table(targets) do
     rows =
       Enum.map(targets, fn t ->
-        [to_string(t.target), to_string(t.burrito_name), t.runner, t.archive]
+        [to_string(t.target), to_string(t.toolchain), t.runner, t.archive]
       end)
 
-    headers = ["target", "burrito", "runner", "archive"]
+    headers = ["target", "toolchain", "runner", "archive"]
     widths = column_widths([headers | rows])
     separator = "  " <> Enum.map_join(widths, "  ", &String.duplicate("─", &1))
 
@@ -152,10 +152,10 @@ defmodule Mix.Tasks.Tinfoil.Plan do
     |> Enum.map_join("\n", &("  " <> &1))
   end
 
-  # The three values most likely to be silently wrong, and previously
-  # only visible by reading the generated YAML.
+  # The values most likely to be silently wrong, and previously only
+  # visible by reading the generated YAML.
   defp toolchain_line(ci) do
-    "elixir #{ci.elixir_version} / OTP #{ci.otp_version} / zig #{ci.zig_version}"
+    "elixir #{ci.elixir_version} / OTP #{ci.otp_version} / alpine image #{ci.alpine_image}"
   end
 
   defp trigger_line(:tag_push), do: "tag push v* (tinfoil creates the release)"

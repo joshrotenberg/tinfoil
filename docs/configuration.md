@@ -9,13 +9,32 @@ tinfoil: [
   # Required. Targets to build.
   targets: [:darwin_arm64, :linux_x86_64],
 
+  # How the packed executable starts. One of:
+  #   entry: MyCli.CLI     -- call MyCli.CLI.main/1 with the user's argv
+  #   application: :my_app -- start the app, wait for VM shutdown
+  #   service: :mix        -- run `bin/<release> start` in the foreground
+  # Left out, the packer starts the application when the app and
+  # release share a name.
+  start: [entry: MyCli.CLI],
+
+  # Optional packer settings, all unset by default:
+  #   min_macos    -- minimum macOS version, such as "14.0" (macOS only)
+  #   strip_debug  -- strip debug symbols (Linux only; the Alpine
+  #                   builds turn it on)
+  #   allow        -- extra directories the packer may bundle native
+  #                   libraries from
+  allow: ["/opt/vendor/lib"],
+
   # Optional: user-defined targets merged on top of the built-in
-  # matrix. Each entry needs the full spec shape.
+  # matrix. Each entry needs :runner, :triple, :archive_ext and
+  # :os_family, and may set :toolchain (:setup_beam or :alpine,
+  # default :setup_beam).
   extra_targets: %{},
 
-  # Optional: collapse every target in an OS family onto one CI
-  # runner that builds them sequentially. Defaults to false -- one
-  # job per target.
+  # Optional: put targets that share a runner and toolchain into one
+  # CI job that builds them in turn. Every built-in target has its own
+  # runner, so this only matters with extra targets. Defaults to
+  # false -- one job per target.
   single_runner_per_os: false,
 
   # Regex matched against the git tag to auto-mark a release as
@@ -105,12 +124,11 @@ tinfoil: [
 
   ci: [
     provider: :github_actions,
-    # All three are auto-detected if not set, and the values below are
+    # Both are auto-detected if not set, and the values below are
     # only the fallbacks used when detection fails:
     #
     #   elixir_version  System.version(), as MAJOR.MINOR
     #   otp_version     System.otp_release()
-    #   zig_version     Burrito.get_versions().zig
     #
     # Elixir and OTP both come from the machine running
     # `mix tinfoil.generate`, so the pair is always one that actually
@@ -123,7 +141,11 @@ tinfoil: [
     # Run `mix tinfoil.plan` to see the resolved values before you tag.
     elixir_version: "1.19",
     otp_version: "28",
-    zig_version: "0.16.0"
+
+    # Image for the Linux builds, which run inside Alpine so the
+    # release carries musl and runs on any distribution. Defaults to
+    # the official image for the versions above.
+    alpine_image: "elixir:1.19-otp-28-alpine"
   ]
 ]
 ```
@@ -131,7 +153,7 @@ tinfoil: [
 ## How it's loaded
 
 `Tinfoil.Config.load/1` reads the keyword, validates it, and
-auto-detects a handful of values (elixir/OTP/zig versions, GitHub
+auto-detects a handful of values (Elixir and OTP versions, GitHub
 repo) when they aren't set. Anything invalid returns an error at
 plan time rather than at CI time.
 
