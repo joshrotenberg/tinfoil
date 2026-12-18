@@ -143,7 +143,7 @@ defmodule Tinfoil.Target do
     do: Map.get(spec!(target, extras), :toolchain, @default_toolchain)
 
   @doc "The toolchain strategies a target can use."
-  @spec toolchains() :: [atom()]
+  @spec toolchains() :: [:setup_beam | :alpine, ...]
   def toolchains, do: @toolchains
 
   @doc """

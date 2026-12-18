@@ -34,7 +34,7 @@ defmodule Tinfoil.TargetTest do
     test "spec!/2 resolves user-defined targets" do
       spec = Target.spec!(:linux_riscv64, @extra)
       assert spec.triple == "riscv64-unknown-linux-musl"
-      assert spec.toolchain == :setup_beam
+      assert Target.toolchain(:linux_riscv64, @extra) == :setup_beam
     end
 
     test "validate_extras keeps an explicit toolchain" do

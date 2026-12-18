@@ -35,7 +35,7 @@ defmodule Tinfoil.BuildTest do
 
     File.write!(path, """
     #!/bin/sh
-    printf '%s\\n' "$@" > #{log}
+    printf '%s\\n' "$@" > "$TINFOIL_FAKE_PACKER_LOG"
     while [ $# -gt 0 ]; do
       if [ "$1" = "--output" ]; then printf 'packed' > "$2"; fi
       shift
@@ -44,8 +44,16 @@ defmodule Tinfoil.BuildTest do
     """)
 
     File.chmod!(path, 0o755)
+    # The log path goes through the environment: tmp_dir paths keep
+    # characters from the test name, which the script must not parse.
     System.put_env("TINFOIL_PACKER_PATH", path)
-    on_exit(fn -> System.delete_env("TINFOIL_PACKER_PATH") end)
+    System.put_env("TINFOIL_FAKE_PACKER_LOG", log)
+
+    on_exit(fn ->
+      System.delete_env("TINFOIL_PACKER_PATH")
+      System.delete_env("TINFOIL_FAKE_PACKER_LOG")
+    end)
+
     log
   end
 
@@ -91,7 +99,7 @@ defmodule Tinfoil.BuildTest do
     end
 
     @tag :tmp_dir
-    test "Alpine targets allow the image's library paths and strip debug info", %{tmp_dir: tmp} do
+    test "Alpine targets allow the image library paths and strip debug info", %{tmp_dir: tmp} do
       log = fake_packer(tmp)
       config = build_config(targets: [:linux_x86_64], allow: ["/opt/vendor/lib"])
 
