@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   build:
-    uses: ./.github/workflows/packer-tools.yml
+    uses: ./.github/workflows/packer-tools.yml # zizmor: ignore[self-repository]
 
   release:
     name: Publish the packer release
@@ -32,11 +32,11 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           version=${TAG#packer-v}
-          count=$(ls tinfoil-"$version"-*.tar.gz | wc -l)
+          count=$(find . -maxdepth 1 -name "tinfoil-$version-*.tar.gz" | wc -l)
           test "$count" -eq 5 || { echo "expected 5 archives for $version, found $count"; ls; exit 1; }
-          sha256sum --check *.sha256
-          cat *.sha256 | tr -d '\r' | sed 's/ [ *]/  /' | sort -k2 > checksums-sha256.txt
-          rm *.sha256
+          sha256sum --check ./*.sha256
+          cat ./*.sha256 | tr -d '\r' | sed 's/ [ *]/  /' | sort -k2 > checksums-sha256.txt
+          rm ./*.sha256
           cat checksums-sha256.txt
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

@@ -5,20 +5,19 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
-  pull-requests: write
-  # Needed so the publish job can `gh workflow run dogfood.yml` after
-  # hex publish — GITHUB_TOKEN's default scopes don't include this.
-  actions: write
+  contents: read
 
 jobs:
   release-please:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
-      - uses: googleapis/release-please-action@v4
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -27,17 +26,23 @@ jobs:
     name: Publish to Hex
     needs: release-please
     if: ${{ needs.release-please.outputs.release_created }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Lets the job dispatch dogfood.yml after the Hex publish.
+      actions: write
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: erlef/setup-beam@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          elixir-version: "1.19"
-          otp-version: "28"
+          persist-credentials: false
+
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          elixir-version: "1.20"
+          otp-version: "29"
 
       - run: mix deps.get
-      - run: mix test
+      - run: mix quality
       - run: mix hex.publish --yes
         env:
           HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
@@ -47,10 +52,9 @@ jobs:
       # workflow triggers from GITHUB_TOKEN. Dispatch the smoke test
       # explicitly so each release gets exercised end-to-end.
       - name: Trigger dogfood smoke
-        if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.release-please.outputs.tag_name }}
         run: |
           version="${TAG#v}"
-          gh workflow run dogfood.yml --ref main -f version="$version"
+          gh workflow run dogfood.yml --repo "$GITHUB_REPOSITORY" --ref main -f version="$version"
