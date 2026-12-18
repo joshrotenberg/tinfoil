@@ -146,6 +146,22 @@ defmodule Tinfoil.Build do
     end
   end
 
+  @doc """
+  Arguments for `mix release`. Mix accepts a release name only when the
+  project declares `:releases`; without one, `mix release` builds the
+  default release named after the app.
+  """
+  @spec release_args(keyword(), String.t()) :: [String.t()]
+  def release_args(project, name) do
+    # --overwrite keeps mix release from prompting when an existing
+    # release directory is present. tinfoil is an automation tool --
+    # a prompt hang would deadlock CI without any useful signal.
+    case Keyword.get(project, :releases, []) do
+      [_ | _] -> [name, "--overwrite"]
+      _ -> ["--overwrite"]
+    end
+  end
+
   defp ensure_packer! do
     if not Packer.installed?() do
       info("* downloading the Tinfoil packer #{Packer.version()}")
@@ -255,10 +271,7 @@ defmodule Tinfoil.Build do
   end
 
   defp run_release(name) do
-    # --overwrite keeps mix release from prompting when an existing
-    # release directory is present. tinfoil is an automation tool —
-    # a prompt hang would deadlock CI without any useful signal.
-    Mix.Task.run("release", [name, "--overwrite"])
+    Mix.Task.run("release", release_args(Mix.Project.config(), name))
     Mix.Task.reenable("release")
   end
 

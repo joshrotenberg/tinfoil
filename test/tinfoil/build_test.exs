@@ -152,4 +152,11 @@ defmodule Tinfoil.BuildTest do
     assert Build.release_name(app: :demo, releases: [cli: [], svc: []]) == "cli"
     assert Build.release_name(app: :demo) == "demo"
   end
+
+  test "release_args/2 names the release only when :releases is declared" do
+    assert Build.release_args([app: :demo, releases: [cli: []]], "cli") == ["cli", "--overwrite"]
+    # Mix rejects a release name when the project has no :releases list.
+    assert Build.release_args([app: :demo], "demo") == ["--overwrite"]
+    assert Build.release_args([app: :demo, releases: []], "demo") == ["--overwrite"]
+  end
 end

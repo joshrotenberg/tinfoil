@@ -118,7 +118,7 @@ defmodule Mix.Tasks.Tinfoil.Pack do
         ])
       end
 
-      Mix.Task.run("release", [name, "--overwrite"])
+      Mix.Task.run("release", Tinfoil.Build.release_args(Mix.Project.config(), name))
     end
 
     path = Path.join([Mix.Project.build_path(), "rel", name])
