@@ -22,6 +22,10 @@ defmodule Tinfoil.MixProject do
     ]
   end
 
+  def cli do
+    [preferred_envs: [quality: :test]]
+  end
+
   def application do
     [
       extra_applications: [:logger, :eex]
