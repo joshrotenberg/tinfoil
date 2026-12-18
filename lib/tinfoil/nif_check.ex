@@ -1,20 +1,16 @@
 defmodule Tinfoil.NifCheck do
   @moduledoc """
-  Heuristic detection of dependencies that may not cross-compile
-  cleanly under Burrito's Zig toolchain.
+  Heuristic detection of dependencies that carry native code (NIFs).
 
-  Burrito handles pure-Erlang/Elixir deps without ceremony, but deps
-  that carry NIFs -- Rustler crates, `elixir_make` C extensions, raw
-  `c_src/` sources -- often need per-target native tooling that Zig
-  can't always synthesize. This module surfaces those deps at plan
-  time so a broken release doesn't silently ship.
+  Tinfoil builds every target on a matching runner, so NIFs compile
+  natively. They can still link libraries from the build machine that a
+  user's machine lacks. This module surfaces those deps at plan time so
+  you know to check them with `tinfoil native inspect` and, if needed,
+  allow the packer to bundle their libraries (`:allow`).
 
   It reads files from disk but never shells out or runs a build; the
   heuristics look at each dep's top-level `mix.exs`, `Makefile`, and
-  well-known source directories. The detection is a warning, not a
-  gate -- Burrito + Zig often does cross-compile these cleanly, and
-  `rustler_precompiled` deps ship prebuilts that sidestep the issue
-  entirely when coverage matches your targets.
+  well-known source directories. The detection is a warning, not a gate.
   """
 
   @type reason ::
@@ -94,16 +90,16 @@ defmodule Tinfoil.NifCheck do
   """
   @spec describe(reason()) :: String.t()
   def describe(:rustler),
-    do: "uses Rustler (Rust NIF); cross-compile via Zig is often fine but not guaranteed"
+    do: "uses Rustler (Rust NIF); check the libraries it links with `tinfoil native inspect`"
 
   def describe(:rustler_precompiled),
     do: "uses rustler_precompiled; verify prebuilts cover your targets"
 
   def describe(:elixir_make),
-    do: "uses elixir_make; C extensions can be fragile to cross-compile"
+    do: "uses elixir_make; C extensions may link libraries a clean machine lacks"
 
   def describe(:c_sources),
-    do: "has c_src/ directory; C extensions may not cross-compile cleanly"
+    do: "has c_src/ directory; C extensions may link libraries a clean machine lacks"
 
   ## ───────────────────── internals ─────────────────────
 

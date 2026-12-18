@@ -5,9 +5,7 @@ defmodule Tinfoil.TargetTest do
 
   @extra %{
     linux_riscv64: %{
-      runner: "ubuntu-latest",
-      burrito_os: :linux,
-      burrito_cpu: :riscv64,
+      runner: "ubuntu-24.04-riscv",
       triple: "riscv64-unknown-linux-musl",
       archive_ext: ".tar.gz",
       os_family: :linux
@@ -36,7 +34,19 @@ defmodule Tinfoil.TargetTest do
     test "spec!/2 resolves user-defined targets" do
       spec = Target.spec!(:linux_riscv64, @extra)
       assert spec.triple == "riscv64-unknown-linux-musl"
-      assert spec.burrito_cpu == :riscv64
+      assert Target.toolchain(:linux_riscv64, @extra) == :setup_beam
+    end
+
+    test "validate_extras keeps an explicit toolchain" do
+      extra = %{linux_riscv64: Map.put(@extra.linux_riscv64, :toolchain, :alpine)}
+      assert {:ok, %{linux_riscv64: %{toolchain: :alpine}}} = Target.validate_extras(extra)
+    end
+
+    test "validate_extras rejects an unknown toolchain" do
+      extra = %{linux_riscv64: Map.put(@extra.linux_riscv64, :toolchain, :zig)}
+
+      assert {:error, {:extra_target_bad_toolchain, :linux_riscv64, :zig}} =
+               Target.validate_extras(extra)
     end
 
     test "validate/2 accepts extras as valid targets" do
@@ -56,7 +66,8 @@ defmodule Tinfoil.TargetTest do
       assert {:error, {:extra_target_missing_keys, :linux_riscv64, missing}} =
                Target.validate_extras(incomplete)
 
-      assert :burrito_os in missing
+      assert :archive_ext in missing
+      assert :os_family in missing
     end
 
     test "validate_extras tolerates nil and empty map" do
@@ -68,10 +79,9 @@ defmodule Tinfoil.TargetTest do
   describe "spec/1 and spec!/1" do
     test "returns the full spec for a known target" do
       spec = Target.spec!(:darwin_arm64)
-      assert spec.runner == "macos-latest"
+      assert spec.runner == "macos-15"
       assert spec.triple == "aarch64-apple-darwin"
-      assert spec.burrito_os == :darwin
-      assert spec.burrito_cpu == :aarch64
+      assert spec.toolchain == :setup_beam
       assert spec.os_family == :darwin
     end
 
@@ -95,19 +105,29 @@ defmodule Tinfoil.TargetTest do
     end
   end
 
-  describe "burrito_target/1" do
-    test "returns the keyword list Burrito expects" do
-      assert Target.burrito_target(:darwin_arm64) == [os: :darwin, cpu: :aarch64]
-      assert Target.burrito_target(:linux_x86_64) == [os: :linux, cpu: :x86_64]
+  describe "toolchain/1" do
+    test "Linux builds in Alpine, macOS and Windows use setup-beam" do
+      assert Target.toolchain(:linux_x86_64) == :alpine
+      assert Target.toolchain(:linux_arm64) == :alpine
+      assert Target.toolchain(:darwin_arm64) == :setup_beam
+      assert Target.toolchain(:darwin_x86_64) == :setup_beam
+      assert Target.toolchain(:windows_x86_64) == :setup_beam
+    end
+  end
+
+  describe "native runners" do
+    test "every built-in target builds on a matching runner" do
+      assert Target.runner(:darwin_arm64) == "macos-15"
+      assert Target.runner(:darwin_x86_64) == "macos-15-intel"
+      assert Target.runner(:linux_x86_64) == "ubuntu-24.04"
+      assert Target.runner(:linux_arm64) == "ubuntu-24.04-arm"
+      assert Target.runner(:windows_x86_64) == "windows-2025"
     end
   end
 
   describe "windows_x86_64" do
-    test "cross-compiles from ubuntu-latest with a zip archive" do
+    test "builds on a Windows runner with a zip archive" do
       spec = Target.spec!(:windows_x86_64)
-      assert spec.runner == "ubuntu-latest"
-      assert spec.burrito_os == :windows
-      assert spec.burrito_cpu == :x86_64
       assert spec.triple == "x86_64-pc-windows-msvc"
       assert spec.archive_ext == ".zip"
       assert spec.os_family == :windows

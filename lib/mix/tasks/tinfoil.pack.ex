@@ -82,12 +82,7 @@ defmodule Mix.Tasks.Tinfoil.Pack do
   end
 
   @doc false
-  def release_name(project, nil) do
-    case Keyword.get(project, :releases, []) do
-      [{name, _} | _] -> to_string(name)
-      _ -> to_string(Keyword.fetch!(project, :app))
-    end
-  end
+  def release_name(project, nil), do: Tinfoil.Build.release_name(project)
 
   def release_name(_project, name), do: name
 
@@ -123,7 +118,7 @@ defmodule Mix.Tasks.Tinfoil.Pack do
         ])
       end
 
-      Mix.Task.run("release", [name, "--overwrite"])
+      Mix.Task.run("release", Tinfoil.Build.release_args(Mix.Project.config(), name))
     end
 
     path = Path.join([Mix.Project.build_path(), "rel", name])

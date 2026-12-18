@@ -3,23 +3,19 @@ defmodule Tinfoil.GeneratorTest do
 
   alias Tinfoil.{Config, Generator}
 
-  import Tinfoil.ProjectHelpers, only: [default_releases: 0]
-
   defp build_config(extra \\ []) do
-    project =
-      [
-        app: :my_cli,
-        version: "1.2.3",
-        description: "A test CLI",
-        homepage_url: "https://example.com/my_cli",
-        package: [licenses: ["MIT"]],
-        releases: default_releases(),
-        tinfoil:
-          Keyword.merge(
-            [targets: [:darwin_arm64, :darwin_x86_64, :linux_x86_64, :linux_arm64]],
-            extra
-          )
-      ]
+    project = [
+      app: :my_cli,
+      version: "1.2.3",
+      description: "A test CLI",
+      homepage_url: "https://example.com/my_cli",
+      package: [licenses: ["MIT"]],
+      tinfoil:
+        Keyword.merge(
+          [targets: [:darwin_arm64, :darwin_x86_64, :linux_x86_64, :linux_arm64]],
+          extra
+        )
+    ]
 
     {:ok, config} = Config.load(project)
     # Force a repo so generators don't call git.
@@ -80,9 +76,29 @@ defmodule Tinfoil.GeneratorTest do
       assert yaml =~ "id: darwin_x86_64"
       assert yaml =~ "id: linux_x86_64"
       assert yaml =~ "id: linux_arm64"
-      assert yaml =~ "macos-latest"
-      assert yaml =~ "macos-15-intel"
-      assert yaml =~ "ubuntu-latest"
+      assert yaml =~ "runner: macos-15\n"
+      assert yaml =~ "runner: macos-15-intel"
+      assert yaml =~ "runner: ubuntu-24.04\n"
+      assert yaml =~ "runner: ubuntu-24.04-arm"
+    end
+
+    test "Linux targets build inside the Elixir Alpine image" do
+      yaml = build_config() |> Generator.render_workflow()
+
+      assert yaml =~ "toolchain: alpine"
+      assert yaml =~ "toolchain: setup_beam"
+      assert yaml =~ "if: matrix.toolchain == 'alpine'"
+      assert yaml =~ ~r/elixir:\d+\.\d+-otp-\d+-alpine sh -euc/
+      assert yaml =~ "apk add --no-cache binutils build-base git patchelf"
+      refute yaml =~ "zig"
+    end
+
+    test "ci alpine_image overrides the Alpine build image" do
+      yaml =
+        build_config(ci: [alpine_image: "hexpm/elixir:1.18.4-erlang-27.3-alpine-3.21.3"])
+        |> Generator.render_workflow()
+
+      assert yaml =~ "hexpm/elixir:1.18.4-erlang-27.3-alpine-3.21.3 sh -euc"
     end
 
     test "workflow includes attestations step + permissions by default" do
@@ -102,27 +118,25 @@ defmodule Tinfoil.GeneratorTest do
       refute yaml =~ "attest-build-provenance"
     end
 
-    test "workflow collapses targets per os family when single_runner_per_os" do
+    test "single_runner_per_os keeps targets on different runners apart" do
       yaml =
         build_config(single_runner_per_os: true)
         |> Generator.render_workflow()
 
-      # Per-target ids are gone; we get one matrix entry per os_family
-      # carrying a comma-separated targets string the build step loops over.
-      refute yaml =~ "id: darwin_arm64"
-      assert yaml =~ "id: darwin"
-      assert yaml =~ "id: linux"
-      assert yaml =~ ~s(targets: "darwin_arm64,darwin_x86_64")
+      # Every built-in target has its own native runner, so nothing merges.
+      assert yaml =~ "id: darwin_arm64"
+      assert yaml =~ "id: darwin_x86_64"
+      assert yaml =~ ~s(targets: "linux_arm64")
     end
 
     test "workflow respects configured tool versions" do
       yaml =
-        build_config(ci: [elixir_version: "1.17", otp_version: "27", zig_version: "0.14.0"])
+        build_config(ci: [elixir_version: "1.17", otp_version: "27"])
         |> Generator.render_workflow()
 
       assert yaml =~ ~s(elixir-version: "1.17")
       assert yaml =~ ~s(otp-version: "27")
-      assert yaml =~ ~s(version: "0.14.0")
+      assert yaml =~ "elixir:1.17-otp-27-alpine"
     end
 
     test "workflow triggers on tag push by default and creates the release" do
@@ -199,7 +213,7 @@ defmodule Tinfoil.GeneratorTest do
 
     # #116: build was the one task left reading GITHUB_REF_NAME, and it runs
     # first, so every matrix job failed its version check against the
-    # caller's branch before Burrito was ever invoked.
+    # caller's branch before the release was ever built.
     test "workflow_call gives the build step the tag its version check needs" do
       yaml = build_config(trigger: :workflow_call) |> Generator.render_workflow()
 
@@ -340,8 +354,8 @@ defmodule Tinfoil.GeneratorTest do
       assert yaml =~ ~S(mix tinfoil.build --target "$target")
       assert yaml =~ "for target in"
       assert yaml =~ ~S(tr ',' ' ')
-      refute yaml =~ "BURRITO_TARGET"
-      refute yaml =~ "burrito_out/"
+      refute yaml =~ "BURRITO"
+      refute yaml =~ "burrito"
     end
 
     test "workflow delegates publish to mix tinfoil.publish with GITHUB_TOKEN" do
@@ -375,35 +389,6 @@ defmodule Tinfoil.GeneratorTest do
         |> Generator.render_workflow()
 
       assert yaml =~ "mix tinfoil.publish --input-dir artifacts --draft"
-    end
-
-    test "workflow matrix entries include burrito_name mapped from the user's release config" do
-      project = [
-        app: :my_cli,
-        version: "1.2.3",
-        package: [licenses: ["MIT"]],
-        releases: [
-          my_cli: [
-            burrito: [
-              targets: [
-                macos_m1: [os: :darwin, cpu: :aarch64],
-                linux: [os: :linux, cpu: :x86_64]
-              ]
-            ]
-          ]
-        ],
-        tinfoil: [targets: [:darwin_arm64, :linux_x86_64]]
-      ]
-
-      {:ok, config} = Config.load(project)
-      config = %{config | github: %{config.github | repo: "owner/my_cli"}}
-      yaml = Generator.render_workflow(config)
-
-      # burrito_name lookup happens inside `mix tinfoil.build` at runtime;
-      # the matrix just passes the tinfoil target atom. End-to-end coverage
-      # lives in Tinfoil.BuildTest.
-      assert yaml =~ ~s(targets: "darwin_arm64")
-      assert yaml =~ ~s(targets: "linux_x86_64")
     end
   end
 
@@ -443,15 +428,13 @@ defmodule Tinfoil.GeneratorTest do
     end
   end
 
-  describe "application rendering" do
-    test "renders an Application module matching the app atom" do
-      code = Generator.render_application(:my_cli)
+  describe "cli rendering" do
+    test "renders a CLI module with a main/1 entry point" do
+      code = Generator.render_cli(:my_cli)
 
-      assert code =~ "defmodule MyCli.Application do"
-      assert code =~ "Burrito.Util.running_standalone?()"
-      assert code =~ "MyCli.CLI.run(argv)"
-      assert code =~ "System.halt(0)"
-      # Must be parseable Elixir.
+      assert code =~ "defmodule MyCli.CLI do"
+      assert code =~ "def main(argv)"
+      refute code =~ "Burrito"
       assert {:ok, _ast} = Code.string_to_quoted(code)
     end
 

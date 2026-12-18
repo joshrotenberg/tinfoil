@@ -1,7 +1,7 @@
 name: Scoop manifest smoke
 
 # Renders a Scoop manifest via `Tinfoil.Generator.render_scoop/1`
-# against tinfoil_demo's v0.7.2 release, writes it into a local
+# against hexpm-mcp's v0.3.13 release (packed by the Tinfoil packer), writes it into a local
 # directory, uses that directory as a Scoop bucket, and runs
 # `scoop install` to prove the manifest actually works end-to-end.
 # No real bucket repo required.
@@ -44,10 +44,10 @@ jobs:
         shell: pwsh
         run: |
           @'
-          # Render a manifest for tinfoil_demo v0.7.2's actual windows asset
+          # Render a manifest for hexpm_mcp v0.3.13's actual windows asset
           # and its real published sha256.
-          archive = "tinfoil_demo-0.7.2-x86_64-pc-windows-msvc.zip"
-          url = "https://github.com/joshrotenberg/tinfoil_demo/releases/download/v0.7.2/checksums-sha256.txt"
+          archive = "hexpm_mcp-0.3.13-x86_64-pc-windows-msvc.zip"
+          url = "https://github.com/joshrotenberg/hexpm-mcp/releases/download/v0.3.13/checksums-sha256.txt"
           sums = Req.get!(url: url).body
 
           sha =
@@ -63,28 +63,28 @@ jobs:
           unless sha, do: raise "no sha for " <> archive
 
           assigns = [
-            app: :tinfoil_demo,
-            version: "0.7.2",
-            description: "Tinfoil demo CLI",
-            homepage: "https://github.com/joshrotenberg/tinfoil_demo",
+            app: :hexpm_mcp,
+            version: "0.3.13",
+            description: "MCP server for hex.pm and hexdocs.pm",
+            homepage: "https://github.com/joshrotenberg/hexpm-mcp",
             license: "MIT",
-            base_url: "https://github.com/joshrotenberg/tinfoil_demo/releases",
+            base_url: "https://github.com/joshrotenberg/hexpm-mcp/releases",
             sha_windows_x86_64: sha
           ]
 
           File.mkdir_p!("bucket")
-          File.write!("bucket/tinfoil_demo.json", Tinfoil.Generator.render_scoop(assigns))
-          IO.puts("wrote bucket/tinfoil_demo.json")
+          File.write!("bucket/hexpm_mcp.json", Tinfoil.Generator.render_scoop(assigns))
+          IO.puts("wrote bucket/hexpm_mcp.json")
           '@ | Out-File -Encoding utf8 render_scoop.exs
 
       - name: Render manifest
         shell: pwsh
         run: |
           mix run render_scoop.exs
-          if (-not (Test-Path "bucket\tinfoil_demo.json")) {
-            throw "bucket\tinfoil_demo.json was not rendered"
+          if (-not (Test-Path "bucket\hexpm_mcp.json")) {
+            throw "bucket\hexpm_mcp.json was not rendered"
           }
-          Get-Content bucket\tinfoil_demo.json
+          Get-Content bucket\hexpm_mcp.json
 
       - name: Install Scoop
         shell: pwsh
@@ -104,16 +104,16 @@ jobs:
           # `scoop install` accepts a direct manifest file. That still
           # exercises the whole install flow: URL resolution, hash
           # verification, extract, shim creation.
-          $manifestPath = (Resolve-Path "bucket\tinfoil_demo.json").Path
+          $manifestPath = (Resolve-Path "bucket\hexpm_mcp.json").Path
           scoop install $manifestPath
 
       - name: Run the installed binary
         shell: pwsh
         run: |
-          $out = (scoop which tinfoil_demo)
+          $out = (scoop which hexpm_mcp)
           Write-Host "resolved to: $out"
-          $result = (& tinfoil_demo info) -join "`n"
+          $result = ($null | & hexpm_mcp --version) -join "`n"
           Write-Host $result
-          if ($result -notmatch "tinfoil_demo") {
+          if ($result -notmatch "hexpm_mcp 0\.3\.13") {
             throw "installed binary did not emit expected output; got: $result"
           }

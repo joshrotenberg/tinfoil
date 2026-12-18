@@ -3,22 +3,18 @@ defmodule Tinfoil.PlanTest do
 
   alias Tinfoil.{Config, Plan}
 
-  import Tinfoil.ProjectHelpers, only: [default_releases: 0]
-
   defp build_config(extra \\ []) do
-    project =
-      [
-        app: :my_cli,
-        version: "1.2.3",
-        description: "A test CLI",
-        package: [licenses: ["MIT"]],
-        releases: default_releases(),
-        tinfoil:
-          Keyword.merge(
-            [targets: [:darwin_arm64, :darwin_x86_64, :linux_x86_64, :linux_arm64]],
-            extra
-          )
-      ]
+    project = [
+      app: :my_cli,
+      version: "1.2.3",
+      description: "A test CLI",
+      package: [licenses: ["MIT"]],
+      tinfoil:
+        Keyword.merge(
+          [targets: [:darwin_arm64, :darwin_x86_64, :linux_x86_64, :linux_arm64]],
+          extra
+        )
+    ]
 
     {:ok, config} = Config.load(project)
     # Pin the inferred github repo so tests are deterministic regardless
@@ -42,47 +38,21 @@ defmodule Tinfoil.PlanTest do
       assert Enum.map(plan.targets, & &1.target) == [:linux_x86_64, :darwin_arm64]
     end
 
-    test "each target plan includes runner, triple, burrito os/cpu, archive" do
+    test "each target plan includes runner, triple, toolchain, archive" do
       plan = build_config(targets: [:darwin_arm64]) |> Plan.build()
       [entry] = plan.targets
 
       assert entry.target == :darwin_arm64
-      assert entry.burrito_name == :darwin_arm64
-      assert entry.runner == "macos-latest"
+      assert entry.runner == "macos-15"
       assert entry.triple == "aarch64-apple-darwin"
-      assert entry.burrito_os == :darwin
-      assert entry.burrito_cpu == :aarch64
+      assert entry.toolchain == :setup_beam
       assert entry.os_family == :darwin
       assert entry.archive == "my_cli-1.2.3-aarch64-apple-darwin.tar.gz"
     end
 
-    test "burrito_name reflects the user's chosen release target names" do
-      project = [
-        app: :my_cli,
-        version: "1.2.3",
-        package: [licenses: ["MIT"]],
-        releases: [
-          my_cli: [
-            burrito: [
-              targets: [
-                macos_m1: [os: :darwin, cpu: :aarch64],
-                linux: [os: :linux, cpu: :x86_64]
-              ]
-            ]
-          ]
-        ],
-        tinfoil: [targets: [:darwin_arm64, :linux_x86_64]]
-      ]
-
-      {:ok, config} = Config.load(project)
-      config = %{config | github: %{config.github | repo: "owner/my_cli"}}
-      plan = Plan.build(config)
-
-      [darwin, linux] = plan.targets
-      assert darwin.target == :darwin_arm64
-      assert darwin.burrito_name == :macos_m1
-      assert linux.target == :linux_x86_64
-      assert linux.burrito_name == :linux
+    test "Linux targets build in Alpine" do
+      plan = build_config(targets: [:linux_x86_64, :linux_arm64]) |> Plan.build()
+      assert Enum.map(plan.targets, & &1.toolchain) == [:alpine, :alpine]
     end
 
     test "archive filenames respect a custom archive_name template" do
@@ -133,28 +103,46 @@ defmodule Tinfoil.PlanTest do
       assert Enum.all?(entries, &(&1.targets == &1.id))
     end
 
-    test "grouped mode collapses targets sharing runner + os_family" do
+    test "grouped mode keeps targets on different runners apart" do
       entries =
         build_config(single_runner_per_os: true)
         |> Plan.build()
         |> Plan.build_entries()
 
-      ids = Enum.map(entries, & &1.id) |> Enum.sort()
-      assert ids == ["darwin", "linux"]
+      # Every built-in target has its own native runner.
+      assert Enum.map(entries, & &1.id) ==
+               ["darwin_arm64", "darwin_x86_64", "linux_arm64", "linux_x86_64"]
 
-      # First darwin target listed is :darwin_arm64, so its runner
-      # (macos-latest) owns the whole darwin family in grouped mode.
-      darwin = Enum.find(entries, &(&1.id == "darwin"))
-      assert darwin.runner == "macos-latest"
+      assert Enum.all?(entries, &(&1.targets == &1.id))
+    end
 
-      assert String.split(darwin.targets, ",") |> Enum.sort() ==
-               ["darwin_arm64", "darwin_x86_64"]
+    test "grouped mode collapses targets sharing runner, os_family and toolchain" do
+      extra = %{
+        linux_x86_64_gnu: %{
+          runner: "ubuntu-24.04",
+          triple: "x86_64-unknown-linux-gnu",
+          archive_ext: ".tar.gz",
+          os_family: :linux,
+          toolchain: :alpine
+        }
+      }
 
-      linux = Enum.find(entries, &(&1.id == "linux"))
-      assert linux.runner == "ubuntu-latest"
+      entries =
+        build_config(
+          targets: [:linux_x86_64, :linux_x86_64_gnu, :linux_arm64],
+          extra_targets: extra,
+          single_runner_per_os: true
+        )
+        |> Plan.build()
+        |> Plan.build_entries()
 
-      assert String.split(linux.targets, ",") |> Enum.sort() ==
-               ["linux_arm64", "linux_x86_64"]
+      shared = Enum.find(entries, &(&1.id == "linux_x86_64"))
+      assert shared.runner == "ubuntu-24.04"
+      assert shared.toolchain == :alpine
+      assert shared.targets == "linux_x86_64,linux_x86_64_gnu"
+
+      arm = Enum.find(entries, &(&1.id == "linux_arm64"))
+      assert arm.targets == "linux_arm64"
     end
   end
 
@@ -174,11 +162,9 @@ defmodule Tinfoil.PlanTest do
 
       for key <- [
             :target,
-            :burrito_name,
             :runner,
             :triple,
-            :burrito_os,
-            :burrito_cpu,
+            :toolchain,
             :os_family,
             :archive
           ] do
@@ -200,7 +186,7 @@ defmodule Tinfoil.PlanTest do
 
       [first | _] = decoded["targets"]
       assert first["target"] == "darwin_arm64"
-      assert first["runner"] == "macos-latest"
+      assert first["runner"] == "macos-15"
       assert first["triple"] == "aarch64-apple-darwin"
       assert first["archive"] == "my_cli-1.2.3-aarch64-apple-darwin.tar.gz"
     end
@@ -231,19 +217,21 @@ defmodule Tinfoil.PlanTest do
       assert out =~ "x86_64-apple-darwin"
       assert out =~ "x86_64-unknown-linux-musl"
       assert out =~ "aarch64-unknown-linux-musl"
-      assert out =~ "macos-latest"
-      assert out =~ "ubuntu-latest"
+      assert out =~ "macos-15"
+      assert out =~ "macos-15-intel"
+      assert out =~ "ubuntu-24.04"
+      assert out =~ "ubuntu-24.04-arm"
     end
 
-    test "shows the burrito column and burrito_name values" do
+    test "shows the toolchain column" do
       out =
         build_config()
         |> Plan.build()
         |> Mix.Tasks.Tinfoil.Plan.render_human()
 
-      assert out =~ "burrito"
-      # Default-case base_project uses tinfoil atoms as burrito names.
-      assert out =~ "darwin_arm64"
+      assert out =~ "toolchain"
+      assert out =~ "setup_beam"
+      assert out =~ "alpine"
     end
 
     test "shows 'disabled' for disabled extras" do

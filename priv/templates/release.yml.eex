@@ -38,8 +38,12 @@ jobs:
         include:<%= for entry <- @build_entries do %>
           - id: <%= entry.id %>
             targets: "<%= entry.targets %>"
-            runner: <%= entry.runner %><% end %>
+            runner: <%= entry.runner %>
+            toolchain: <%= entry.toolchain %><% end %>
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@v5<%= if @checkout_ref do %>
@@ -47,17 +51,13 @@ jobs:
           ref: "<%= @checkout_ref %>"<% end %>
 
       - name: Set up Elixir/OTP
+        if: matrix.toolchain == 'setup_beam'
         uses: erlef/setup-beam@v1
         with:
           elixir-version: "<%= @ci.elixir_version %>"
           otp-version: "<%= @ci.otp_version %>"
 
-      - name: Set up Zig
-        uses: mlugg/setup-zig@v2
-        with:
-          version: "<%= @ci.zig_version %>"
-
-      - name: Cache mix deps and build
+      - name: Cache mix deps, build and the packer
         uses: actions/cache@v5
         with:
           path: |
@@ -67,14 +67,34 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ matrix.id }}-mix-
 
-      - name: Install dependencies
-        run: mix deps.get
-
-      - name: Build and package release
+      - name: Build, pack and archive
+        if: matrix.toolchain == 'setup_beam'
         run: |
+          mix deps.get --only prod
           for target in $(echo "${{ matrix.targets }}" | tr ',' ' '); do
             mix tinfoil.build --target "$target"<%= @tag_flag %>
           done
+
+      # The official Elixir Alpine image builds a release that carries
+      # musl, so one archive per architecture runs on any Linux
+      # distribution. The packer needs binutils and patchelf to bundle
+      # and relocate native libraries.
+      - name: Build, pack and archive in Alpine
+        if: matrix.toolchain == 'alpine'
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          docker run --rm -e MIX_ENV=prod -e TARGETS -e GITHUB_REF_NAME \
+            -v "$PWD:/project" -w /project <%= @ci.alpine_image %> sh -euc '
+              apk add --no-cache binutils build-base git patchelf
+              mix local.hex --force
+              mix local.rebar --force
+              mix deps.get --only prod
+              for target in $(echo "$TARGETS" | tr "," " "); do
+                mix tinfoil.build --target "$target"<%= @tag_flag %>
+              done
+            '
+          sudo chown -R "$(id -u):$(id -g)" _tinfoil _build deps
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7

@@ -13,7 +13,7 @@ defmodule Tinfoil.PublishAttachTest do
       package: [licenses: ["MIT"]],
       releases: [
         my_cli: [
-          burrito: [targets: [linux_x86_64: [os: :linux, cpu: :x86_64]]]
+          steps: [:assemble]
         ]
       ],
       tinfoil: [targets: [:linux_x86_64]]

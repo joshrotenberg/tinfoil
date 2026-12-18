@@ -7,7 +7,7 @@ the "bump the version + update changelog + cut the tag" side of that
 loop,
 [release-please](https://github.com/googleapis/release-please) is
 the standard GitHub-native choice. This guide shows how to wire it
-up for a tinfoil'ed Burrito app and documents the one critical
+up for a tinfoil'ed Elixir app and documents the one critical
 gotcha most people hit.
 
 ## What release-please does
@@ -253,7 +253,7 @@ affected, since it does not wait on an event at all.
 
 ## Full example
 
-A minimal `release-please.yml` for an Elixir/Burrito CLI using a
+A minimal `release-please.yml` for an Elixir CLI using a
 PAT (Option 1):
 
 ```yaml
@@ -310,7 +310,7 @@ typical pre-1.0 hex convention.
 
 ## Secrets checklist
 
-For a fully automated flow on a tinfoil'ed Burrito app, you need
+For a fully automated flow on a tinfoil'ed app, you need
 these repo secrets configured:
 
 | Secret                      | Used by                   | Required? |

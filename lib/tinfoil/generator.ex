@@ -15,7 +15,7 @@ defmodule Tinfoil.Generator do
 
   # Templates are compiled into this module at build time via
   # `EEx.function_from_file/5` — that's the only distribution shape
-  # that's bulletproof across hex deps, path deps, Burrito wraps, AND
+  # that's bulletproof across hex deps, path deps, packed releases, AND
   # local mix archives (archives only bundle ebin/, so neither a
   # source `lib/` path nor `priv/` would be available at runtime).
   #
@@ -27,7 +27,6 @@ defmodule Tinfoil.Generator do
   @external_resource Path.join(@templates_dir, "install.sh.eex")
   @external_resource Path.join(@templates_dir, "install.ps1.eex")
   @external_resource Path.join(@templates_dir, "scoop.json.eex")
-  @external_resource Path.join(@templates_dir, "application.ex.eex")
   @external_resource Path.join(@templates_dir, "cli.ex.eex")
 
   require EEx
@@ -61,13 +60,6 @@ defmodule Tinfoil.Generator do
   EEx.function_from_file(:defp, :render_scoop_json, Path.join(@templates_dir, "scoop.json.eex"), [
     :assigns
   ])
-
-  EEx.function_from_file(
-    :defp,
-    :render_application_ex,
-    Path.join(@templates_dir, "application.ex.eex"),
-    [:assigns]
-  )
 
   EEx.function_from_file(:defp, :render_cli_ex, Path.join(@templates_dir, "cli.ex.eex"), [
     :assigns
@@ -273,25 +265,9 @@ defmodule Tinfoil.Generator do
   def render_scoop(assigns), do: render_scoop_json(assigns)
 
   @doc """
-  Render the `lib/<app>/application.ex` boilerplate used by
-  `mix tinfoil.init --install`. Not part of `render/1` because this
-  is a one-time scaffolding artifact, not something to regenerate on
-  every `mix tinfoil.generate`.
-  """
-  @spec render_application(atom()) :: String.t()
-  def render_application(app) when is_atom(app) do
-    assigns = [
-      app: app,
-      app_module: app_module(app)
-    ]
-
-    render_application_ex(assigns)
-  end
-
-  @doc """
-  Render a stub `lib/<app>/cli.ex` that `<App>.Application.start/2`
-  calls. Gives a fresh project something runnable before the user
-  writes their real command tree.
+  Render a stub `lib/<app>/cli.ex` with the `main/1` that the packed
+  executable calls (`start: [entry: <App>.CLI]`). Gives a fresh project
+  something runnable before the user writes their real command tree.
   """
   @spec render_cli(atom()) :: String.t()
   def render_cli(app) when is_atom(app) do

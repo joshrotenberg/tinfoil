@@ -43,7 +43,7 @@ defmodule Mix.Tasks.Tinfoil.Init do
       Keyword.get(opts, :install, false) ->
         # Every splicer is idempotent, so --install is safe to run on a
         # project that already has some of the pieces in place. Lets users
-        # fill in missing Burrito wiring without stripping config first.
+        # fill in missing pieces without stripping config first.
         install_into_mix_exs()
 
       not has_tinfoil_config?(project) ->
@@ -76,9 +76,8 @@ defmodule Mix.Tasks.Tinfoil.Init do
     end
   end
 
-  # Splice the tinfoil dep, Burrito dep + releases block, :tinfoil
-  # config, and Application callback module into mix.exs (and the
-  # filesystem), then re-fetch deps. Each splice is idempotent, so
+  # Splice the tinfoil dep and a :tinfoil config into mix.exs, write a
+  # stub CLI module with main/1, then re-fetch deps. Each splice is idempotent, so
   # re-running `--install` only fills in what's missing.
   defp install_into_mix_exs do
     path = "mix.exs"
@@ -95,37 +94,25 @@ defmodule Mix.Tasks.Tinfoil.Init do
     source = File.read!(path)
 
     with {:ok, s1, s_tinfoil} <- ProjectEditor.insert_tinfoil_dep(source, tinfoil_version()),
-         {:ok, s2, s_burrito} <- ProjectEditor.insert_burrito_dep(s1),
-         {:ok, s3, s_config} <- ProjectEditor.insert_tinfoil_config(s2, targets),
-         {:ok, s4, s_rel_entry} <- ProjectEditor.insert_releases_entry(s3),
-         {:ok, s5, s_rel_block} <- ProjectEditor.insert_releases_block(s4, app, targets),
-         {:ok, new_source, s_app_mod} <-
-           ProjectEditor.insert_application_mod(s5, app_module) do
+         {:ok, new_source, s_config} <-
+           ProjectEditor.insert_tinfoil_config(s1, targets, app_module <> ".CLI") do
       changed = new_source != source
 
       if changed do
         File.write!(path, new_source)
       end
 
-      application_status =
-        write_scaffold_file(app, "application.ex", &Generator.render_application/1)
-
       cli_status = write_scaffold_file(app, "cli.ex", &Generator.render_cli/1)
 
       statuses = [
         {"tinfoil dep", s_tinfoil},
-        {"burrito dep", s_burrito},
         {"tinfoil config", s_config},
-        {"releases entry", s_rel_entry},
-        {"releases block", s_rel_block},
-        {"application mod", s_app_mod},
-        {"application.ex", application_status},
         {"cli.ex", cli_status}
       ]
 
       report_install(statuses)
 
-      if changed or application_status == :inserted or cli_status == :inserted do
+      if changed or cli_status == :inserted do
         Mix.shell().info([:cyan, "\n* running mix deps.get", :reset])
         # Spawn a fresh mix process instead of `Mix.Task.run("deps.get")`:
         # the in-process task runner uses the Mix.Project state that was
@@ -185,7 +172,7 @@ defmodule Mix.Tasks.Tinfoil.Init do
 
   defp tinfoil_version do
     case Application.spec(:tinfoil, :vsn) do
-      nil -> "0.2"
+      nil -> "0.3"
       vsn -> vsn |> to_string() |> String.split(".") |> Enum.take(2) |> Enum.join(".")
     end
   end
@@ -198,6 +185,7 @@ defmodule Mix.Tasks.Tinfoil.Init do
     snippet = """
         tinfoil: [
           targets: #{inspect(default_targets(), limit: :infinity)},
+          start: [entry: #{Generator.app_module(app)}.CLI],
           homebrew: [
             enabled: false,
             tap: "#{owner_from_remote() || "OWNER"}/homebrew-tap"

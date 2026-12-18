@@ -10,12 +10,7 @@ defmodule Tinfoil.PublishTest do
       package: [licenses: ["MIT"]],
       releases: [
         my_cli: [
-          burrito: [
-            targets: [
-              darwin_arm64: [os: :darwin, cpu: :aarch64],
-              linux_x86_64: [os: :linux, cpu: :x86_64]
-            ]
-          ]
+          steps: [:assemble]
         ]
       ],
       tinfoil: [targets: [:darwin_arm64, :linux_x86_64]]

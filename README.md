@@ -5,20 +5,22 @@
 [![HexDocs](https://img.shields.io/badge/hex-docs-blue.svg)](https://hexdocs.pm/tinfoil)
 [![License](https://img.shields.io/hexpm/l/tinfoil.svg)](https://github.com/joshrotenberg/tinfoil/blob/main/LICENSE)
 
-Release automation for [Burrito](https://github.com/burrito-elixir/burrito)-based Elixir CLIs. Tag a version, tinfoil ships the binaries.
+Release automation for Elixir CLIs. Tag a version, tinfoil ships single-file executables.
 
-> **Moving off Burrito.** Burrito was archived in November 2026. tinfoil
-> 0.3 packs an already-assembled release with its own Rust packer, which now
-> lives in [`packer/`](packer/README.md). Its earlier history is in the
-> archived `tinfoil-spike` repo. The Mix tasks below still describe 0.2 until 0.3 lands.
+tinfoil packs the release that `mix release` already builds into one
+executable with a small Rust launcher. The packer lives in
+[`packer/`](packer/README.md) and also works without Mix. tinfoil 0.3
+replaces the Burrito-based 0.2 line; Burrito was archived in November
+2026.
 
 ## What you get
 
 A pushed `v*` tag produces:
 
-- Cross-compiled binaries for darwin (arm64, x86_64), linux (arm64,
-  x86_64 musl), and windows (x86_64), built on GitHub Actions and
-  cross-compiled via Zig (no native ARM or Windows runner needed).
+- Executables for darwin (arm64, x86_64), linux (arm64, x86_64,
+  musl, so they run on any distribution) and windows (x86_64), each
+  built on a matching GitHub runner. Users don't install Erlang or
+  Elixir.
 - A GitHub Release with every archive attached, a combined
   `checksums-sha256.txt`, and build-provenance attestations.
 - An optional `curl | sh` installer (Unix) and `iex (irm ...)`
@@ -36,8 +38,8 @@ hand-edited YAML. See
 a full working project.
 
 > **Status:** pre-1.0. The mix tasks, workflow template, and Hex
-> publish loop are all in place and dogfooded against a real Burrito
-> project. Defaults and target strategies are still evolving -- pin
+> publish loop are all in place; the packer ships hexpm-mcp's
+> release binaries. Defaults and target strategies are still evolving -- pin
 > to an exact minor version if you need stability.
 
 ## Quick start
@@ -64,17 +66,18 @@ Full docs live on [hexdocs.pm/tinfoil](https://hexdocs.pm/tinfoil):
 
 | Guide | What's in it |
 |-------|--------------|
-| [Getting started](https://hexdocs.pm/tinfoil/getting_started.html) | Install, configure, first release, Application callback pattern. |
+| [Getting started](https://hexdocs.pm/tinfoil/getting_started.html) | Install, configure, try it locally, first release. |
 | [Configuration](https://hexdocs.pm/tinfoil/configuration.html) | Every option in the `:tinfoil` keyword. |
-| [Targets and runners](https://hexdocs.pm/tinfoil/targets.html) | Target matrix, Burrito target resolution, cross-compilation, NIFs. |
+| [Targets and runners](https://hexdocs.pm/tinfoil/targets.html) | Target matrix, runners and toolchains, how the executable starts, NIFs. |
 | [Distribution](https://hexdocs.pm/tinfoil/distribution.html) | Homebrew, Scoop, installers, prerelease handling, attestations. |
 | [Automatic releases with release-please](https://hexdocs.pm/tinfoil/release_please.html) | Wiring release-please to tinfoil; the `GITHUB_TOKEN` gotcha and three fixes. |
 | [Mix tasks](https://hexdocs.pm/tinfoil/mix_tasks.html) | Task reference. |
 
 ## Related projects
 
-- [Burrito](https://github.com/burrito-elixir/burrito) -- builds
-  self-contained Elixir binaries. Required peer dependency.
+- [Burrito](https://github.com/burrito-elixir/burrito) -- the
+  archived project tinfoil 0.2 built on, and the inspiration for the
+  packer.
 - [cargo-dist](https://opensource.axo.dev/cargo-dist/) -- the
   equivalent tool in the Rust/Cargo ecosystem. Tinfoil borrows the
   pattern of a generated CI workflow that calls back into the tool

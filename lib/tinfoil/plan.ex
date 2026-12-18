@@ -10,7 +10,7 @@ defmodule Tinfoil.Plan do
   This module is deliberately pure — no filesystem, no network, no
   shelling out — so it is trivial to test and safe to call from any
   context. The companion `mix tinfoil.plan` task layers in side
-  effects on top: pretty-printing for humans, and NIF cross-compile
+  effects on top: pretty-printing for humans, and native-code
   warnings via `Tinfoil.NifCheck`.
   """
 
@@ -18,19 +18,18 @@ defmodule Tinfoil.Plan do
 
   @type target_plan :: %{
           target: Target.target(),
-          burrito_name: atom(),
           runner: String.t(),
           triple: String.t(),
-          burrito_os: atom(),
-          burrito_cpu: atom(),
           os_family: atom(),
+          toolchain: atom(),
           archive: String.t()
         }
 
   @type build_entry :: %{
           id: String.t(),
           targets: String.t(),
-          runner: String.t()
+          runner: String.t(),
+          toolchain: atom()
         }
 
   @type t :: %{
@@ -115,33 +114,36 @@ defmodule Tinfoil.Plan do
 
     %{
       target: target,
-      burrito_name: Map.fetch!(config.burrito_names, target),
       runner: spec.runner,
       triple: spec.triple,
-      burrito_os: spec.burrito_os,
-      burrito_cpu: spec.burrito_cpu,
       os_family: spec.os_family,
+      toolchain: Map.get(spec, :toolchain, :setup_beam),
       archive: Config.archive_filename(config, target)
     }
   end
 
-  defp flat_entry(%{target: target, runner: runner}) do
-    %{id: to_string(target), targets: to_string(target), runner: runner}
+  defp flat_entry(%{target: target, runner: runner, toolchain: toolchain}) do
+    %{id: to_string(target), targets: to_string(target), runner: runner, toolchain: toolchain}
   end
 
-  # Collapse every target in an os_family onto one matrix entry. The runner
-  # is taken from the first target in that family (by user-declared order),
-  # which sidesteps having to hardcode an opinion about which runner should
-  # own the family — a user who configures :darwin_arm64 first gets
-  # macos-latest for the whole family, and the cross-compile handles x86.
+  # Targets share a job only when they share a runner and a toolchain:
+  # the job sets up one toolchain on one machine. A group is named after
+  # its OS family unless that family needs more than one job (every
+  # built-in target has its own runner), in which case each job is named
+  # after its first target.
   defp grouped_entries(targets) do
-    targets
-    |> Enum.group_by(& &1.os_family)
-    |> Enum.map(fn {os_family, entries} ->
-      names = Enum.map(entries, &to_string(&1.target))
-      [%{runner: runner} | _] = entries
+    groups =
+      targets
+      |> Enum.group_by(&{&1.os_family, &1.runner, &1.toolchain})
+      |> Enum.sort_by(fn {_key, [first | _]} -> Enum.find_index(targets, &(&1 == first)) end)
 
-      %{id: to_string(os_family), targets: Enum.join(names, ","), runner: runner}
+    families = Enum.frequencies_by(groups, fn {{os_family, _, _}, _} -> os_family end)
+
+    groups
+    |> Enum.map(fn {{os_family, runner, toolchain}, entries} ->
+      names = Enum.map(entries, &to_string(&1.target))
+      id = if families[os_family] == 1, do: to_string(os_family), else: hd(names)
+      %{id: id, targets: Enum.join(names, ","), runner: runner, toolchain: toolchain}
     end)
     |> Enum.sort_by(& &1.id)
   end

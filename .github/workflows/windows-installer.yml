@@ -1,9 +1,9 @@
 name: Windows installer smoke
 
-# Renders `scripts/install.ps1` for a tinfoil_demo-flavored config and
-# actually runs it on windows-latest. Downloads the real .zip from
-# tinfoil_demo's v0.7.2 GitHub release, verifies the checksum, extracts
-# the .exe, and runs it. Catches any regression in the PowerShell
+# Renders `scripts/install.ps1` for a hexpm_mcp-flavored config and
+# actually runs it on Windows. Downloads the real .zip from hexpm-mcp's
+# v0.3.13 GitHub release (packed by the Tinfoil packer), verifies the
+# checksum, extracts the .exe, and runs it. Catches any regression in the PowerShell
 # script's shape (checksum parsing, path expansion, extraction) on the
 # platform that runs it for real.
 
@@ -22,7 +22,7 @@ on:
 
 jobs:
   smoke:
-    name: install.ps1 against tinfoil_demo
+    name: install.ps1 against hexpm-mcp
     # Pinned: windows-latest now resolves to the win25-vs2026 image,
     # whose ImageOS value erlef/setup-beam@v1 can't map (it expects
     # win22/win25). windows-2022 reports win22, which setup-beam
@@ -47,18 +47,9 @@ jobs:
         run: |
           @'
           project = [
-            app: :tinfoil_demo,
-            version: "0.7.2",
+            app: :hexpm_mcp,
+            version: "0.3.13",
             package: [licenses: ["MIT"]],
-            releases: [
-              tinfoil_demo: [
-                burrito: [
-                  targets: [
-                    windows_x86_64: [os: :windows, cpu: :x86_64]
-                  ]
-                ]
-              ]
-            ],
             tinfoil: [
               targets: [:windows_x86_64],
               installer: [enabled: true]
@@ -66,23 +57,23 @@ jobs:
           ]
 
           {:ok, config} = Tinfoil.Config.load(project)
-          config = %{config | github: %{config.github | repo: "joshrotenberg/tinfoil_demo"}}
+          config = %{config | github: %{config.github | repo: "joshrotenberg/hexpm-mcp"}}
           File.write!("install.ps1", Tinfoil.Generator.render_installer_powershell(config))
           IO.puts("wrote install.ps1")
           '@ | Out-File -Encoding utf8 render_install_ps1.exs
 
-      - name: Render install.ps1 for tinfoil_demo
+      - name: Render install.ps1 for hexpm_mcp
         shell: pwsh
         run: |
           mix run --no-start render_install_ps1.exs
           if (-not (Test-Path "install.ps1")) { throw "install.ps1 was not written" }
 
-      - name: Run install.ps1 against v0.7.2
+      - name: Run install.ps1 against v0.3.13
         shell: pwsh
         run: |
-          .\install.ps1 -Version v0.7.2 -InstallDir "$PWD\bin"
-          if (-not (Test-Path ".\bin\tinfoil_demo.exe")) {
-            throw "tinfoil_demo.exe was not installed"
+          .\install.ps1 -Version v0.3.13 -InstallDir "$PWD\bin"
+          if (-not (Test-Path ".\bin\hexpm_mcp.exe")) {
+            throw "hexpm_mcp.exe was not installed"
           }
 
       - name: Run the installed binary
@@ -93,8 +84,8 @@ jobs:
           # elements, which is truthy whenever ANY line doesn't match.
           # Join into a single string before testing so the assertion is
           # actually a boolean.
-          $out = (& ".\bin\tinfoil_demo.exe" info) -join "`n"
+          $out = ($null | & ".\bin\hexpm_mcp.exe" --version) -join "`n"
           Write-Host $out
-          if ($out -notmatch "tinfoil_demo") {
+          if ($out -notmatch "hexpm_mcp 0\.3\.13") {
             throw "installed binary did not emit expected output; got: $out"
           }

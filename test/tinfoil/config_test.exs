@@ -30,8 +30,7 @@ defmodule Tinfoil.ConfigTest do
     end
 
     test "loads a minimal config with defaults" do
-      {:ok, config} =
-        Config.load(base_project(targets: [:darwin_arm64, :linux_x86_64]))
+      {:ok, config} = Config.load(base_project(targets: [:darwin_arm64, :linux_x86_64]))
 
       assert config.app == :my_cli
       assert config.version == "1.2.3"
@@ -39,7 +38,7 @@ defmodule Tinfoil.ConfigTest do
       assert config.homepage_url == "https://example.com/my_cli"
       assert config.license == "Apache-2.0"
       assert config.targets == [:darwin_arm64, :linux_x86_64]
-      assert config.burrito_names == %{darwin_arm64: :darwin_arm64, linux_x86_64: :linux_x86_64}
+      assert config.pack == []
       assert config.archive_name == "{app}-{version}-{target}"
       assert config.archive_format == :tar_gz
       assert config.checksums == :sha256
@@ -50,7 +49,10 @@ defmodule Tinfoil.ConfigTest do
       assert config.installer.install_dir == "~/.local/bin"
       assert config.ci.elixir_version == running_elixir_minor()
       assert config.ci.otp_version == to_string(System.otp_release())
-      assert config.ci.zig_version == "0.16.0"
+
+      assert config.ci.alpine_image ==
+               "elixir:#{running_elixir_minor()}-otp-#{System.otp_release()}-alpine"
+
       assert Regex.regex?(config.prerelease_pattern)
       assert "v1.0.0-rc.1" =~ config.prerelease_pattern
       refute "v1.0.0" =~ config.prerelease_pattern
@@ -75,40 +77,65 @@ defmodule Tinfoil.ConfigTest do
     test "accepts user-defined :extra_targets end-to-end" do
       extra = %{
         linux_riscv64: %{
-          runner: "ubuntu-latest",
-          burrito_os: :linux,
-          burrito_cpu: :riscv64,
+          runner: "ubuntu-24.04-riscv",
           triple: "riscv64-unknown-linux-musl",
+          archive_ext: ".tar.gz",
+          os_family: :linux,
+          toolchain: :alpine
+        }
+      }
+
+      {:ok, config} =
+        Config.load(
+          base_project(
+            targets: [:darwin_arm64, :linux_riscv64],
+            extra_targets: extra
+          )
+        )
+
+      assert config.extra_targets == extra
+      assert Config.archive_filename(config, :linux_riscv64) =~ "riscv64-unknown-linux-musl"
+    end
+
+    test "defaults an extra target's toolchain to setup_beam" do
+      extra = %{
+        freebsd_x86_64: %{
+          runner: "self-hosted-freebsd",
+          triple: "x86_64-unknown-freebsd",
           archive_ext: ".tar.gz",
           os_family: :linux
         }
       }
 
-      releases = [
-        my_cli: [
-          burrito: [
-            targets: [
-              linux_riscv64: [os: :linux, cpu: :riscv64],
-              darwin_arm64: [os: :darwin, cpu: :aarch64]
-            ]
-          ]
-        ]
-      ]
+      {:ok, config} = Config.load(base_project(targets: [:freebsd_x86_64], extra_targets: extra))
 
+      assert config.extra_targets.freebsd_x86_64.toolchain == :setup_beam
+    end
+
+    test "accepts packer options and rejects malformed ones" do
       {:ok, config} =
         Config.load(
           base_project(
-            [
-              targets: [:darwin_arm64, :linux_riscv64],
-              extra_targets: extra
-            ],
-            releases: releases
+            targets: [:darwin_arm64],
+            start: [entry: MyCli.CLI],
+            min_macos: "14.0",
+            strip_debug: true,
+            allow: ["/opt/lib"]
           )
         )
 
-      assert config.extra_targets == extra
-      assert config.burrito_names[:linux_riscv64] == :linux_riscv64
-      assert Config.archive_filename(config, :linux_riscv64) =~ "riscv64-unknown-linux-musl"
+      assert config.pack == [
+               start: [entry: MyCli.CLI],
+               min_macos: "14.0",
+               strip_debug: true,
+               allow: ["/opt/lib"]
+             ]
+
+      assert {:error, {:invalid_pack_option, :start, [service: :systemd], _}} =
+               Config.load(base_project(targets: [:darwin_arm64], start: [service: :systemd]))
+
+      assert {:error, {:invalid_pack_option, :min_macos, 14, _}} =
+               Config.load(base_project(targets: [:darwin_arm64], min_macos: 14))
     end
 
     test "normalizes :extra_artifacts bare strings and source/dest maps" do
@@ -199,8 +226,7 @@ defmodule Tinfoil.ConfigTest do
     end
 
     test "infers ci.otp_version from the running system" do
-      {:ok, config} =
-        Config.load(base_project(targets: [:darwin_arm64, :linux_x86_64]))
+      {:ok, config} = Config.load(base_project(targets: [:darwin_arm64, :linux_x86_64]))
 
       assert config.ci.otp_version == to_string(System.otp_release())
     end
@@ -212,57 +238,6 @@ defmodule Tinfoil.ConfigTest do
         )
 
       assert config.ci.otp_version == "26"
-    end
-
-    test "explicit ci.zig_version override beats auto-detection" do
-      {:ok, config} =
-        Config.load(
-          base_project(targets: [:darwin_arm64, :linux_x86_64], ci: [zig_version: "0.13.0"])
-        )
-
-      assert config.ci.zig_version == "0.13.0"
-    end
-
-    test "resolves burrito_names from the user's release config" do
-      woof_style = [
-        my_cli: [
-          burrito: [
-            targets: [
-              macos: [os: :darwin, cpu: :x86_64],
-              macos_m1: [os: :darwin, cpu: :aarch64],
-              linux: [os: :linux, cpu: :x86_64]
-            ]
-          ]
-        ]
-      ]
-
-      {:ok, config} =
-        Config.load(
-          base_project(
-            [targets: [:darwin_arm64, :darwin_x86_64, :linux_x86_64]],
-            releases: woof_style
-          )
-        )
-
-      assert config.burrito_names == %{
-               darwin_arm64: :macos_m1,
-               darwin_x86_64: :macos,
-               linux_x86_64: :linux
-             }
-    end
-
-    test "errors when a tinfoil target has no matching burrito target" do
-      linux_only = [
-        my_cli: [burrito: [targets: [linux: [os: :linux, cpu: :x86_64]]]]
-      ]
-
-      assert {:error, {:no_matching_burrito_target, :darwin_arm64, _}} =
-               Config.load(
-                 base_project(
-                   [targets: [:darwin_arm64, :linux_x86_64]],
-                   releases: linux_only
-                 )
-               )
     end
 
     test "errors when :archive_name is missing the {target} token" do
@@ -316,8 +291,7 @@ defmodule Tinfoil.ConfigTest do
 
     test "accepts every supported trigger" do
       for trigger <- [:tag_push, :release_published, :workflow_call] do
-        {:ok, config} =
-          Config.load(base_project(targets: [:darwin_arm64], trigger: trigger))
+        {:ok, config} = Config.load(base_project(targets: [:darwin_arm64], trigger: trigger))
 
         assert config.trigger == trigger
       end
@@ -406,14 +380,14 @@ defmodule Tinfoil.ConfigTest do
       assert config.homebrew.tap == "owner/homebrew-tap"
     end
 
-    test "errors when :releases is missing entirely" do
+    test "loads without a :releases block" do
       project = [
         app: :my_cli,
         version: "1.0.0",
         tinfoil: [targets: [:darwin_arm64]]
       ]
 
-      assert {:error, :missing_releases} = Config.load(project)
+      assert {:ok, %Config{targets: [:darwin_arm64]}} = Config.load(project)
     end
 
     test "merges user overrides with defaults" do
@@ -436,15 +410,13 @@ defmodule Tinfoil.ConfigTest do
       assert config.installer.install_dir == "/usr/local/bin"
       assert config.ci.elixir_version == "1.17"
       assert config.ci.otp_version == "27"
-      # unchanged defaults
-      assert config.ci.zig_version == "0.16.0"
+      assert config.ci.alpine_image == "elixir:1.17-otp-27-alpine"
     end
   end
 
   describe "archive_basename/2 and archive_filename/2" do
     test "interpolates {app}, {version}, {target} into archive names" do
-      {:ok, config} =
-        Config.load(base_project(targets: [:darwin_arm64, :linux_x86_64]))
+      {:ok, config} = Config.load(base_project(targets: [:darwin_arm64, :linux_x86_64]))
 
       assert Config.archive_basename(config, :darwin_arm64) ==
                "my_cli-1.2.3-aarch64-apple-darwin"
@@ -470,19 +442,7 @@ defmodule Tinfoil.ConfigTest do
     end
 
     test "windows targets always get .zip regardless of project archive_format" do
-      releases = [
-        my_cli: [
-          burrito: [
-            targets: [
-              darwin_arm64: [os: :darwin, cpu: :aarch64],
-              windows_x86_64: [os: :windows, cpu: :x86_64]
-            ]
-          ]
-        ]
-      ]
-
-      {:ok, config} =
-        Config.load(base_project([targets: [:darwin_arm64, :windows_x86_64]], releases: releases))
+      {:ok, config} = Config.load(base_project(targets: [:darwin_arm64, :windows_x86_64]))
 
       assert Config.archive_extension(config, :darwin_arm64) == ".tar.gz"
       assert Config.archive_extension(config, :windows_x86_64) == ".zip"
@@ -499,54 +459,10 @@ defmodule Tinfoil.ConfigTest do
       end
     end
 
-    test "raises a readable error when a burrito target can't be matched" do
-      linux_only = [
-        my_cli: [burrito: [targets: [linux: [os: :linux, cpu: :x86_64]]]]
-      ]
-
-      assert_raise ArgumentError, ~r/no matching Burrito target/, fn ->
-        Config.load!(
-          base_project(
-            [targets: [:darwin_arm64]],
-            releases: linux_only
-          )
-        )
+    test "raises a readable error for a malformed packer option" do
+      assert_raise ArgumentError, ~r/:tinfoil :start/, fn ->
+        Config.load!(base_project(targets: [:darwin_arm64], start: [entry: 42]))
       end
-    end
-
-    test ":missing_releases error includes a paste-ready snippet" do
-      project =
-        base_project(targets: [:darwin_arm64])
-        |> Keyword.delete(:releases)
-
-      msg =
-        try do
-          Config.load!(project)
-        rescue
-          e in ArgumentError -> Exception.message(e)
-        end
-
-      assert msg =~ "no :releases block"
-      assert msg =~ "mix tinfoil.init --install"
-      assert msg =~ "Burrito.wrap"
-      assert msg =~ "darwin_arm64: [os: :darwin, cpu: :aarch64]"
-    end
-
-    test ":missing_burrito_in_release error shows the burrito block shape" do
-      project =
-        base_project([targets: [:darwin_arm64]],
-          releases: [my_cli: []]
-        )
-
-      msg =
-        try do
-          Config.load!(project)
-        rescue
-          e in ArgumentError -> Exception.message(e)
-        end
-
-      assert msg =~ "no :burrito key"
-      assert msg =~ "Burrito.wrap" or msg =~ "burrito: ["
     end
   end
 end
