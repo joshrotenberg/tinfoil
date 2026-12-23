@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0](https://github.com/joshrotenberg/tinfoil/compare/v0.2.22...v0.3.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* pack releases with the Tinfoil packer instead of Burrito ([#129](https://github.com/joshrotenberg/tinfoil/issues/129))
+
+### Features
+
+* mix tinfoil.install and mix tinfoil.pack around the prebuilt packer ([#128](https://github.com/joshrotenberg/tinfoil/issues/128)) ([65fb27d](https://github.com/joshrotenberg/tinfoil/commit/65fb27d6b91e2af74d9303697e900d18a24b0635))
+* pack releases with the Tinfoil packer instead of Burrito ([#129](https://github.com/joshrotenberg/tinfoil/issues/129)) ([71765e9](https://github.com/joshrotenberg/tinfoil/commit/71765e982d2e598e224177ac6b11c312ad16d03d))
+
+
+### Bug Fixes
+
+* **packer:** write one checksum format for every target ([#126](https://github.com/joshrotenberg/tinfoil/issues/126)) ([69b4c49](https://github.com/joshrotenberg/tinfoil/commit/69b4c49cc5f6ef4a2337765ec8799db5db472f88))
+* **release:** verify draft assets before publication ([d49880c](https://github.com/joshrotenberg/tinfoil/commit/d49880c4acca341e81cf098fb10c360a1ec6f242))
+
 ## [0.2.22](https://github.com/joshrotenberg/tinfoil/compare/v0.2.21...v0.2.22) (2026-07-25)
 
 

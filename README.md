@@ -50,7 +50,7 @@ generated workflow runs `MIX_ENV=prod mix tinfoil.build`:
 ```elixir
 def deps do
   [
-    {:tinfoil, "~> 0.2.22", runtime: false} # x-release-please-version
+    {:tinfoil, "~> 0.3.0", runtime: false} # x-release-please-version
   ]
 end
 ```
