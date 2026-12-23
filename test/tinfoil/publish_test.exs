@@ -1,7 +1,7 @@
 defmodule Tinfoil.PublishTest do
   use ExUnit.Case, async: false
 
-  alias Tinfoil.{Config, Publish}
+  alias Tinfoil.{Archive, Config, Publish}
 
   defp build_config do
     project = [
@@ -35,6 +35,8 @@ defmodule Tinfoil.PublishTest do
         conn.method == "POST" and conn.request_path == "/repos/owner/my_cli/releases" ->
           release = %{
             "id" => 42,
+            "draft" => true,
+            "prerelease" => Jason.decode!(body)["prerelease"],
             "html_url" => "https://github.com/owner/my_cli/releases/tag/v1.2.3",
             "upload_url" =>
               "https://test.invalid/repos/owner/my_cli/releases/42/assets{?name,label}"
@@ -44,12 +46,16 @@ defmodule Tinfoil.PublishTest do
           |> Plug.Conn.put_resp_header("content-type", "application/json")
           |> Plug.Conn.resp(201, Jason.encode!(release))
 
-        conn.method == "POST" and
-            String.starts_with?(conn.request_path, "/repos/owner/my_cli/releases/42/assets") ->
-          Plug.Conn.resp(conn, 201, Jason.encode!(%{"id" => 1, "name" => "ok"}))
+        conn.method == "GET" and conn.request_path == "/repos/owner/my_cli/releases" ->
+          respond_json(conn, 200, List.wrap(Process.get(:existing_draft)))
+
+        conn.method == "GET" and
+          conn.request_path == "/repos/owner/my_cli/releases/tags/v1.2.3" and
+            Process.get(:existing_public) ->
+          respond_json(conn, 200, Process.get(:existing_public))
 
         true ->
-          Plug.Conn.resp(conn, 404, "not found")
+          asset_response(conn, body, 42)
       end
     end
   end
@@ -80,14 +86,15 @@ defmodule Tinfoil.PublishTest do
         {:request, conn.method, conn.request_path, conn.query_string, body}
       )
 
-      dispatch_conflicting(conn.method, conn.request_path, conn)
+      dispatch_conflicting(conn.method, conn.request_path, conn, body)
     end
   end
 
-  defp dispatch_conflicting("POST", "/repos/owner/my_cli/releases", conn) do
+  defp dispatch_conflicting("POST", "/repos/owner/my_cli/releases", conn, _body) do
     if Process.get(:release_deleted, false) do
       respond_json(conn, 201, %{
         "id" => 99,
+        "draft" => true,
         "html_url" => "https://github.com/owner/my_cli/releases/tag/v1.2.3",
         "upload_url" => "https://test.invalid/repos/owner/my_cli/releases/99/assets{?name,label}"
       })
@@ -101,21 +108,69 @@ defmodule Tinfoil.PublishTest do
     end
   end
 
-  defp dispatch_conflicting("GET", "/repos/owner/my_cli/releases/tags/v1.2.3", conn) do
+  defp dispatch_conflicting("GET", "/repos/owner/my_cli/releases/tags/v1.2.3", conn, _body) do
     respond_json(conn, 200, %{"id" => 7, "tag_name" => "v1.2.3"})
   end
 
-  defp dispatch_conflicting("DELETE", "/repos/owner/my_cli/releases/7", conn) do
+  defp dispatch_conflicting("DELETE", "/repos/owner/my_cli/releases/7", conn, _body) do
     Process.put(:release_deleted, true)
     Plug.Conn.resp(conn, 204, "")
   end
 
-  defp dispatch_conflicting("POST", "/repos/owner/my_cli/releases/99/assets", conn) do
-    respond_json(conn, 201, %{"id" => 1, "name" => "ok"})
+  defp dispatch_conflicting(_method, _path, conn, body), do: asset_response(conn, body, 99)
+
+  defp asset_response(conn, body, id) do
+    release = "/repos/owner/my_cli/releases/#{id}"
+    assets = release <> "/assets"
+    latest = "/repos/owner/my_cli/releases/latest"
+    key = {:uploaded, id}
+
+    case {conn.method, conn.request_path} do
+      {"POST", ^assets} ->
+        name = URI.decode_query(conn.query_string)["name"]
+        hash = Base.encode16(:crypto.hash(:sha256, body), case: :lower)
+        asset = %{"name" => name, "state" => "uploaded", "digest" => "sha256:#{hash}"}
+        Process.put(key, [asset | Process.get(key, [])])
+        respond_json(conn, 201, asset)
+
+      {"GET", ^assets} ->
+        uploaded = Process.get(key, []) |> corrupt_assets(Process.get(:bad_upload))
+        respond_json(conn, 200, uploaded)
+
+      {"GET", ^latest} ->
+        if tag = Process.get(:latest_tag) do
+          respond_json(conn, 200, %{"tag_name" => tag})
+        else
+          respond_json(conn, 404, %{})
+        end
+
+      {"PATCH", ^release} ->
+        respond_json(conn, 200, %{
+          "id" => id,
+          "draft" => false,
+          "html_url" => "https://github.com/owner/my_cli/releases"
+        })
+
+      {"DELETE", "/repos/owner/my_cli/releases/assets/17"} ->
+        Process.put(key, Enum.reject(Process.get(key, []), &(&1["id"] == 17)))
+        Plug.Conn.resp(conn, 204, "")
+
+      _ ->
+        Plug.Conn.resp(conn, 404, "not found")
+    end
   end
 
-  defp dispatch_conflicting(_method, _path, conn) do
-    Plug.Conn.resp(conn, 404, "not found")
+  defp corrupt_assets(assets, :missing), do: Enum.take(assets, 1)
+
+  defp corrupt_assets([asset | rest], :digest),
+    do: [Map.put(asset, "digest", "sha256:wrong") | rest]
+
+  defp corrupt_assets(assets, nil), do: assets
+
+  defp archive(input, name, bytes) do
+    path = Path.join(input, name)
+    File.write!(path, bytes)
+    Archive.sha256(path)
   end
 
   defp respond_json(conn, status, body) do
@@ -138,22 +193,8 @@ defmodule Tinfoil.PublishTest do
       input = Path.join(tmp, "artifacts")
       File.mkdir_p!(input)
 
-      File.write!(Path.join(input, "my_cli-1.2.3-aarch64-apple-darwin.tar.gz"), "arm64-bytes")
-
-      File.write!(
-        Path.join(input, "my_cli-1.2.3-aarch64-apple-darwin.tar.gz.sha256"),
-        "aaa  my_cli-1.2.3-aarch64-apple-darwin.tar.gz\n"
-      )
-
-      File.write!(
-        Path.join(input, "my_cli-1.2.3-x86_64-unknown-linux-musl.tar.gz"),
-        "linux-bytes"
-      )
-
-      File.write!(
-        Path.join(input, "my_cli-1.2.3-x86_64-unknown-linux-musl.tar.gz.sha256"),
-        "bbb  my_cli-1.2.3-x86_64-unknown-linux-musl.tar.gz\n"
-      )
+      {digest, _} = archive(input, "my_cli-1.2.3-aarch64-apple-darwin.tar.gz", "arm64-bytes")
+      archive(input, "my_cli-1.2.3-x86_64-unknown-linux-musl.tar.gz", "linux-bytes")
 
       config = build_config()
 
@@ -178,7 +219,7 @@ defmodule Tinfoil.PublishTest do
       assert File.exists?(Path.join(input, "checksums-sha256.txt"))
 
       assert File.read!(Path.join(input, "checksums-sha256.txt")) =~
-               "aaa  my_cli-1.2.3-aarch64-apple-darwin.tar.gz"
+               "#{digest}  my_cli-1.2.3-aarch64-apple-darwin.tar.gz"
 
       # Release body was sent as JSON with the right fields
       assert_receive {:request, "POST", "/repos/owner/my_cli/releases", _qs, body, _headers}
@@ -186,7 +227,26 @@ defmodule Tinfoil.PublishTest do
       assert decoded["tag_name"] == "v1.2.3"
       assert decoded["generate_release_notes"] == true
       assert decoded["prerelease"] == false
-      assert decoded["draft"] == false
+      assert decoded["draft"] == true
+
+      requests =
+        Stream.repeatedly(fn ->
+          receive do
+            {:request, method, path, _, _, _} -> {method, path}
+          after
+            0 -> nil
+          end
+        end)
+        |> Enum.take_while(& &1)
+
+      assert requests == [
+               {"POST", "/repos/owner/my_cli/releases/42/assets"},
+               {"POST", "/repos/owner/my_cli/releases/42/assets"},
+               {"POST", "/repos/owner/my_cli/releases/42/assets"},
+               {"GET", "/repos/owner/my_cli/releases/42/assets"},
+               {"GET", "/repos/owner/my_cli/releases/latest"},
+               {"PATCH", "/repos/owner/my_cli/releases/42"}
+             ]
     end
 
     @tag :tmp_dir
@@ -197,9 +257,7 @@ defmodule Tinfoil.PublishTest do
       # 200KB is larger than the 64KB streaming chunk, so the upload path
       # must actually iterate the File.Stream rather than rely on a single read.
       big_bytes = :crypto.strong_rand_bytes(200_000)
-      archive = Path.join(input, "my_cli-1.2.3-aarch64-apple-darwin.tar.gz")
-      File.write!(archive, big_bytes)
-      File.write!(archive <> ".sha256", "aaa  my_cli-1.2.3-aarch64-apple-darwin.tar.gz\n")
+      archive(input, "my_cli-1.2.3-aarch64-apple-darwin.tar.gz", big_bytes)
 
       {:ok, _} =
         Publish.publish(build_config(),
@@ -223,8 +281,7 @@ defmodule Tinfoil.PublishTest do
     test "auto-detects prerelease tags like v1.0.0-rc.1", %{tmp_dir: tmp} do
       input = Path.join(tmp, "artifacts")
       File.mkdir_p!(input)
-      File.write!(Path.join(input, "x.tar.gz"), "x")
-      File.write!(Path.join(input, "x.tar.gz.sha256"), "xxx  x.tar.gz\n")
+      archive(input, "x.tar.gz", "x")
 
       {:ok, _} =
         Publish.publish(build_config(),
@@ -235,6 +292,113 @@ defmodule Tinfoil.PublishTest do
 
       assert_receive {:request, "POST", "/repos/owner/my_cli/releases", _, body, _}
       assert Jason.decode!(body)["prerelease"] == true
+      assert_receive {:request, "PATCH", "/repos/owner/my_cli/releases/42", _, body, _}
+      assert Jason.decode!(body)["make_latest"] == "false"
+      refute_received {:request, "GET", "/repos/owner/my_cli/releases/latest", _, _, _}
+    end
+  end
+
+  describe "verified draft promotion" do
+    @describetag :tmp_dir
+    setup %{tmp_dir: input} do
+      {digest, _} = archive(input, "my_cli.tar.gz", "archive bytes")
+
+      [
+        input: input,
+        digest: digest,
+        opts: [input_dir: input, tag: "v1.2.3", req: stub_req(self())]
+      ]
+    end
+
+    test "leaves the release in draft if an asset is missing or its digest differs", %{opts: opts} do
+      for issue <- [:missing, :digest] do
+        Process.delete({:uploaded, 42})
+        Process.put(:bad_upload, issue)
+
+        assert Publish.publish(build_config(), opts) == {:error, :release_assets_do_not_match}
+        assert_received {:request, "GET", "/repos/owner/my_cli/releases/42/assets", _, _, _}
+        refute_received {:request, "PATCH", _, _, _, _}
+      end
+    end
+
+    test "rejects a missing local sidecar before creating a draft", %{opts: opts, input: input} do
+      File.rm!(Path.join(input, "my_cli.tar.gz.sha256"))
+
+      assert Publish.publish(build_config(), opts) == {:error, :invalid_checksum_manifest}
+
+      assert Publish.publish(build_config(), [dry_run: true] ++ opts) ==
+               {:error, :invalid_checksum_manifest}
+
+      refute_received {:request, _, _, _, _, _}
+    end
+
+    test "verifies assets while keeping an explicit draft unpublished", %{opts: opts} do
+      assert {:ok, _} = Publish.publish(build_config(), [draft: true] ++ opts)
+      assert_received {:request, "GET", "/repos/owner/my_cli/releases/42/assets", _, _, _}
+      refute_received {:request, "PATCH", _, _, _, _}
+    end
+
+    test "publishes older stable versions without changing latest", %{opts: opts} do
+      Process.put(:latest_tag, "v1.3.0")
+
+      assert {:ok, _} = Publish.publish(build_config(), opts)
+      assert_received {:request, "PATCH", "/repos/owner/my_cli/releases/42", _, body, _}
+      assert Jason.decode!(body) == %{"draft" => false, "make_latest" => "false"}
+    end
+
+    test "retrying promotion for an already published release only verifies its assets", %{
+      opts: opts
+    } do
+      assert {:ok, _} = Publish.publish(build_config(), opts)
+      Process.put(:existing_public, %{"id" => 42, "draft" => false})
+
+      assert {:ok, _} =
+               Publish.publish(build_config(), [attach: true, promote: true] ++ opts)
+
+      assert_received {:request, "PATCH", "/repos/owner/my_cli/releases/42", _, _, _}
+      refute_received {:request, "PATCH", _, _, _, _}
+      refute_received {:request, "DELETE", _, _, _, _}
+    end
+
+    test "resumes a draft, reusing verified assets and replacing a partial upload", %{
+      opts: opts,
+      digest: digest
+    } do
+      assets = [
+        %{
+          "id" => 16,
+          "name" => "my_cli.tar.gz",
+          "state" => "uploaded",
+          "digest" => "sha256:#{digest}"
+        },
+        %{"id" => 17, "name" => "checksums-sha256.txt", "state" => "starter"}
+      ]
+
+      Process.put(:existing_draft, %{
+        "id" => 42,
+        "tag_name" => "v1.2.3",
+        "draft" => true,
+        "prerelease" => false,
+        "assets" => assets,
+        "upload_url" => "https://test.invalid/repos/owner/my_cli/releases/42/assets{?name,label}"
+      })
+
+      Process.put({:uploaded, 42}, assets)
+      Process.put(:latest_tag, "v1.2.2")
+
+      assert {:ok, %{mode: :attach}} =
+               Publish.publish(build_config(), [attach: true, promote: true] ++ opts)
+
+      assert_received {:request, "GET", "/repos/owner/my_cli/releases/tags/v1.2.3", _, _, _}
+      assert_received {:request, "GET", "/repos/owner/my_cli/releases", _, _, _}
+      assert_received {:request, "DELETE", "/repos/owner/my_cli/releases/assets/17", _, _, _}
+
+      assert_received {:request, "POST", "/repos/owner/my_cli/releases/42/assets",
+                       "name=checksums-sha256.txt", _, _}
+
+      refute_received {:request, "POST", _, _, _, _}
+      assert_received {:request, "PATCH", "/repos/owner/my_cli/releases/42", _, body, _}
+      assert Jason.decode!(body) == %{"draft" => false, "make_latest" => "true"}
     end
   end
 
@@ -278,8 +442,7 @@ defmodule Tinfoil.PublishTest do
          %{tmp_dir: tmp} do
       input = Path.join(tmp, "artifacts")
       File.mkdir_p!(input)
-      File.write!(Path.join(input, "x.tar.gz"), "x")
-      File.write!(Path.join(input, "x.tar.gz.sha256"), "xxx  x.tar.gz\n")
+      archive(input, "x.tar.gz", "x")
 
       assert {:error, :release_already_exists_no_replace} =
                Publish.publish(build_config(),
@@ -298,8 +461,7 @@ defmodule Tinfoil.PublishTest do
     test "with replace: true finds, deletes, and recreates the release", %{tmp_dir: tmp} do
       input = Path.join(tmp, "artifacts")
       File.mkdir_p!(input)
-      File.write!(Path.join(input, "y.tar.gz"), "y")
-      File.write!(Path.join(input, "y.tar.gz.sha256"), "yyy  y.tar.gz\n")
+      archive(input, "y.tar.gz", "y")
 
       assert {:ok, result} =
                Publish.publish(build_config(),
@@ -324,8 +486,7 @@ defmodule Tinfoil.PublishTest do
     test "non-422 create errors are propagated regardless of replace flag", %{tmp_dir: tmp} do
       input = Path.join(tmp, "artifacts")
       File.mkdir_p!(input)
-      File.write!(Path.join(input, "z.tar.gz"), "z")
-      File.write!(Path.join(input, "z.tar.gz.sha256"), "zzz  z.tar.gz\n")
+      archive(input, "z.tar.gz", "z")
 
       # This stub returns 500 for every POST to /releases — replace should
       # not kick in because the error isn't "already_exists"
@@ -358,8 +519,7 @@ defmodule Tinfoil.PublishTest do
          %{tmp_dir: tmp} do
       input = Path.join(tmp, "artifacts")
       File.mkdir_p!(input)
-      File.write!(Path.join(input, "r.tar.gz"), "r")
-      File.write!(Path.join(input, "r.tar.gz.sha256"), "rrr  r.tar.gz\n")
+      archive(input, "r.tar.gz", "r")
 
       Process.put(:create_count, 0)
 
@@ -385,7 +545,8 @@ defmodule Tinfoil.PublishTest do
       base_url: "https://test.invalid",
       plug: fn conn ->
         send(test_pid, {:request, conn.method, conn.request_path})
-        dispatch_retrying(conn.method, conn.request_path, conn)
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        dispatch_retrying(conn.method, conn.request_path, conn, body)
       end,
       headers: [{"authorization", "Bearer fake-token"}],
       retry: :transient,
@@ -394,7 +555,7 @@ defmodule Tinfoil.PublishTest do
     )
   end
 
-  defp dispatch_retrying("POST", "/repos/owner/my_cli/releases", conn) do
+  defp dispatch_retrying("POST", "/repos/owner/my_cli/releases", conn, _body) do
     n = Process.get(:create_count, 0)
     Process.put(:create_count, n + 1)
 
@@ -403,19 +564,14 @@ defmodule Tinfoil.PublishTest do
     else
       respond_json(conn, 201, %{
         "id" => 123,
+        "draft" => true,
         "html_url" => "https://github.com/owner/my_cli/releases/tag/v1.2.3",
         "upload_url" => "https://test.invalid/repos/owner/my_cli/releases/123/assets{?name,label}"
       })
     end
   end
 
-  defp dispatch_retrying("POST", "/repos/owner/my_cli/releases/123/assets", conn) do
-    respond_json(conn, 201, %{"id" => 1, "name" => "ok"})
-  end
-
-  defp dispatch_retrying(_method, _path, conn) do
-    Plug.Conn.resp(conn, 404, "not found")
-  end
+  defp dispatch_retrying(_method, _path, conn, body), do: asset_response(conn, body, 123)
 
   describe "publish/2 dry-run" do
     @tag :tmp_dir
@@ -423,12 +579,7 @@ defmodule Tinfoil.PublishTest do
       input = Path.join(tmp, "artifacts")
       File.mkdir_p!(input)
 
-      File.write!(Path.join(input, "my_cli-1.2.3-aarch64-apple-darwin.tar.gz"), "arm64")
-
-      File.write!(
-        Path.join(input, "my_cli-1.2.3-aarch64-apple-darwin.tar.gz.sha256"),
-        "aaa  my_cli-1.2.3-aarch64-apple-darwin.tar.gz\n"
-      )
+      archive(input, "my_cli-1.2.3-aarch64-apple-darwin.tar.gz", "arm64")
 
       # Purposely omit `:req` — dry-run should never build one.
       {:ok, preview} =

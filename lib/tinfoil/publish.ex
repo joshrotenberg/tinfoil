@@ -5,7 +5,7 @@ defmodule Tinfoil.Publish do
   Tinfoil's own replacement for `softprops/action-gh-release` in the
   generated workflow. It uses [`Req`](https://hex.pm/packages/req) to
   talk to GitHub's REST API directly, so the release lifecycle
-  (create → upload assets → handle existing releases) happens inside
+  (create a draft → upload and verify assets → publish) happens inside
   the tool rather than inside CI-specific third-party actions.
 
   The generated workflow calls this module via `mix tinfoil.publish`
@@ -31,6 +31,8 @@ defmodule Tinfoil.Publish do
   # --replace escape hatch.
   @receive_timeout :timer.minutes(5)
   @pool_timeout :timer.seconds(30)
+  # Stream assets in 64 KiB chunks to keep memory use bounded.
+  @upload_chunk_bytes 64 * 1024
 
   @type opts :: [
           input_dir: Path.t(),
@@ -38,6 +40,7 @@ defmodule Tinfoil.Publish do
           draft: boolean() | nil,
           replace: boolean() | nil,
           attach: boolean() | nil,
+          promote: boolean() | nil,
           dry_run: boolean() | nil,
           req: Req.Request.t() | nil
         ]
@@ -67,6 +70,7 @@ defmodule Tinfoil.Publish do
           prerelease: boolean(),
           replace: boolean(),
           attach: boolean(),
+          promote: boolean(),
           assets: [%{name: String.t(), path: Path.t(), size: non_neg_integer()}]
         }
 
@@ -83,6 +87,14 @@ defmodule Tinfoil.Publish do
       no release exists for the tag
     * `:attach_and_replace` -- both `attach: true` and `replace: true`
       were passed; they are mutually exclusive
+    * `:promote_requires_attach` -- promotion was requested without attach mode
+    * `:invalid_checksum_manifest` -- local sidecars do not match the archives
+    * `:release_assets_do_not_match` -- GitHub's asset list or digests do not
+      match the local set
+    * `{:github_release_failed, operation, status, body}` -- GitHub rejected
+      a verification or promotion request
+    * `{:github_release_error, operation, reason}` -- transport failure during
+      verification or promotion
     * `{:missing_input_dir, dir}` -- input directory doesn't exist
     * `{:create_release_failed, status, body}` -- GitHub API refused
       the release create (non-201, non-422)
@@ -108,6 +120,11 @@ defmodule Tinfoil.Publish do
           | :release_already_exists_no_replace
           | :release_not_found_for_attach
           | :attach_and_replace
+          | :promote_requires_attach
+          | :invalid_checksum_manifest
+          | :release_assets_do_not_match
+          | {:github_release_failed, atom(), non_neg_integer(), term()}
+          | {:github_release_error, atom(), term()}
           | {:missing_input_dir, Path.t()}
           | {:create_release_failed, non_neg_integer(), term()}
           | {:find_release_failed, non_neg_integer(), term()}
@@ -126,6 +143,11 @@ defmodule Tinfoil.Publish do
   The set of assets uploaded is every `*.tar.gz` or `*.zip` in
   `input_dir`, plus the combined `checksums-sha256.txt` produced from
   their `.sha256` sidecars.
+
+  New releases stay in draft until every archive and the checksum manifest
+  match the SHA-256 digests reported by GitHub. Pass `draft: true` to keep
+  the verified release in draft. Prereleases and older semantic versions
+  preserve the current latest release.
 
   ## Authentication
 
@@ -156,6 +178,10 @@ defmodule Tinfoil.Publish do
   curated changelog as the body, and tinfoil only adds the binaries.
   It errors with `:release_not_found_for_attach` when no release
   exists, since attaching to nothing is always a mistake.
+
+  Use `attach: true, promote: true` to finish a draft created by
+  another tool or to resume an interrupted publication. Existing
+  public releases in this mode are only checked for matching assets.
 
   `replace: true` (or `--replace`) deletes and recreates the existing
   release, which discards whatever body it had. The git tag itself is
@@ -191,20 +217,18 @@ defmodule Tinfoil.Publish do
          {:ok, repo} <- fetch_repo(config),
          {:ok, tag} <- fetch_tag(opts),
          :ok <- ensure_input_dir(input_dir),
-         {:ok, req} <- build_req(opts) do
-      _combined = Archive.combined_checksums(input_dir)
-      assets = list_assets(input_dir)
-
-      with {:ok, release, resolved_mode} <- resolve_release(mode, req, repo, tag, config, opts),
-           {:ok, uploaded} <- upload_assets(req, release, assets) do
-        {:ok,
-         %{
-           mode: resolved_mode,
-           release_id: release["id"],
-           html_url: release["html_url"],
-           uploaded: uploaded
-         }}
-      end
+         {:ok, req} <- build_req(opts),
+         {:ok, assets, expected} <- prepare_assets(input_dir, mode, opts),
+         {:ok, release, resolved_mode} <- resolve_release(mode, req, repo, tag, config, opts),
+         {:ok, uploaded} <- stage_assets(req, repo, release, assets, expected),
+         {:ok, release} <- maybe_promote(req, repo, tag, release, promote?(mode, config, opts)) do
+      {:ok,
+       %{
+         mode: resolved_mode,
+         release_id: release["id"],
+         html_url: release["html_url"],
+         uploaded: uploaded
+       }}
     end
   end
 
@@ -218,13 +242,10 @@ defmodule Tinfoil.Publish do
     with {:ok, mode} <- fetch_mode(opts),
          {:ok, repo} <- fetch_repo(config),
          {:ok, tag} <- fetch_tag(opts),
-         :ok <- ensure_input_dir(input_dir) do
-      _combined = Archive.combined_checksums(input_dir)
-
+         :ok <- ensure_input_dir(input_dir),
+         {:ok, assets, _expected} <- prepare_assets(input_dir, mode, opts) do
       asset_descriptors =
-        input_dir
-        |> list_assets()
-        |> Enum.map(fn path ->
+        Enum.map(assets, fn path ->
           %{name: Path.basename(path), path: path, size: File.stat!(path).size}
         end)
 
@@ -238,6 +259,7 @@ defmodule Tinfoil.Publish do
          prerelease: prerelease?(tag, config.prerelease_pattern),
          replace: mode == :replace,
          attach: mode == :attach,
+         promote: promote?(mode, config, opts),
          assets: asset_descriptors
        }}
     end
@@ -322,32 +344,41 @@ defmodule Tinfoil.Publish do
     attach? = Keyword.get(opts, :attach, false)
     replace? = Keyword.get(opts, :replace, false)
 
-    case {attach?, replace?} do
-      {true, true} -> {:error, :attach_and_replace}
-      {true, false} -> {:ok, :attach}
-      {false, true} -> {:ok, :replace}
-      {false, false} -> {:ok, :create}
+    cond do
+      attach? and replace? -> {:error, :attach_and_replace}
+      not attach? and opts[:promote] -> {:error, :promote_requires_attach}
+      attach? -> {:ok, :attach}
+      replace? -> {:ok, :replace}
+      true -> {:ok, :create}
     end
   end
+
+  defp promote?(:attach, _config, opts), do: Keyword.get(opts, :promote, false)
+  defp promote?(_mode, config, opts), do: !Keyword.get(opts, :draft, config.github[:draft])
 
   # Attach mode never creates, so it resolves the release by tag alone.
   # The other two modes optimistically create and sort out the 422.
-  defp resolve_release(:attach, req, repo, tag, _config, _opts) do
+  defp resolve_release(:attach, req, repo, tag, _config, opts) do
     case find_release_by_tag(req, repo, tag) do
-      {:ok, release} -> {:ok, release, :attach}
-      {:error, {:find_release_failed, 404, _body}} -> {:error, :release_not_found_for_attach}
-      other -> other
+      {:ok, release} ->
+        {:ok, release, :attach}
+
+      {:error, {:find_release_failed, 404, _body}} ->
+        find_draft_for_attach(req, repo, tag, opts[:promote])
+
+      other ->
+        other
     end
   end
 
-  defp resolve_release(mode, req, repo, tag, config, opts) do
-    case create_release(req, repo, tag, config, opts) do
+  defp resolve_release(mode, req, repo, tag, config, _opts) do
+    case create_release(req, repo, tag, config) do
       {:ok, release} ->
         {:ok, release, :create}
 
       {:error, {:create_release_failed, 422, body}} = err ->
         if release_already_exists?(body) do
-          handle_existing_release(mode, req, repo, tag, config, opts)
+          handle_existing_release(mode, req, repo, tag, config)
         else
           err
         end
@@ -357,15 +388,15 @@ defmodule Tinfoil.Publish do
     end
   end
 
-  defp handle_existing_release(:replace, req, repo, tag, config, opts) do
+  defp handle_existing_release(:replace, req, repo, tag, config) do
     with {:ok, existing} <- find_release_by_tag(req, repo, tag),
          :ok <- delete_release(req, repo, existing["id"]),
-         {:ok, release} <- create_release(req, repo, tag, config, opts) do
+         {:ok, release} <- create_release(req, repo, tag, config) do
       {:ok, release, :replace}
     end
   end
 
-  defp handle_existing_release(_mode, _req, _repo, _tag, _config, _opts) do
+  defp handle_existing_release(_mode, _req, _repo, _tag, _config) do
     {:error, :release_already_exists_no_replace}
   end
 
@@ -403,17 +434,17 @@ defmodule Tinfoil.Publish do
     end
   end
 
-  defp create_release(req, repo, tag, config, opts) do
+  defp create_release(req, repo, tag, config) do
     body = %{
       tag_name: tag,
       name: tag,
-      draft: Keyword.get(opts, :draft, config.github[:draft] || false),
+      draft: true,
       prerelease: prerelease?(tag, config.prerelease_pattern),
       generate_release_notes: true
     }
 
     case Req.post(req, url: "/repos/#{repo}/releases", json: body) do
-      {:ok, %Req.Response{status: 201, body: release}} ->
+      {:ok, %Req.Response{status: 201, body: %{"draft" => true} = release}} ->
         {:ok, release}
 
       {:ok, %Req.Response{status: status, body: body}} ->
@@ -423,6 +454,166 @@ defmodule Tinfoil.Publish do
         {:error, {:create_release_error, reason}}
     end
   end
+
+  defp prepare_assets(input_dir, mode, opts) do
+    manifest = Archive.combined_checksums(input_dir)
+    assets = list_assets(input_dir)
+
+    if mode == :attach and !opts[:promote] do
+      {:ok, assets, nil}
+    else
+      with {:ok, expected} <- expected_assets(assets, manifest), do: {:ok, assets, expected}
+    end
+  end
+
+  defp expected_assets(assets, manifest) do
+    archives = assets -- [manifest]
+    checksums = Enum.map(archives, &{Path.basename(&1), asset_digest(&1)})
+    contents = Enum.map_join(checksums, fn {name, hash} -> "#{hash}  #{name}\n" end)
+
+    if checksums != [] and contents == File.read!(manifest) do
+      {:ok, Map.new([{Path.basename(manifest), asset_digest(manifest)} | checksums])}
+    else
+      {:error, :invalid_checksum_manifest}
+    end
+  end
+
+  defp asset_digest(path) do
+    path
+    |> chunked_stream(@upload_chunk_bytes)
+    |> Enum.reduce(:crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1))
+    |> :crypto.hash_final()
+    |> Base.encode16(case: :lower)
+  end
+
+  defp stage_assets(req, _repo, release, files, nil), do: upload_assets(req, release, files)
+
+  defp stage_assets(req, repo, release, files, expected) do
+    url = "/repos/#{repo}/releases/#{release["id"]}/assets"
+
+    with :ok <- upload_missing(req, repo, release, files, expected),
+         {:ok, assets} <- list_github_items(req, url),
+         :ok <- verify_uploaded(assets, expected) do
+      {:ok, Enum.map(files, &Path.basename/1)}
+    end
+  end
+
+  defp upload_missing(req, repo, %{"draft" => true} = release, files, expected) do
+    existing = Map.new(release["assets"] || [], &{&1["name"], &1})
+
+    Enum.reduce_while(files, :ok, fn path, :ok ->
+      name = Path.basename(path)
+
+      case ensure_uploaded(req, repo, release["upload_url"], path, existing[name], expected[name]) do
+        :ok -> {:cont, :ok}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp upload_missing(_req, _repo, _published_release, _files, _expected), do: :ok
+
+  defp ensure_uploaded(req, repo, url, path, asset, hash) do
+    if asset && uploaded?(asset, hash) do
+      :ok
+    else
+      with :ok <- delete_draft_asset(req, repo, asset),
+           {:ok, _} <- upload_one(req, url, path) do
+        :ok
+      end
+    end
+  end
+
+  defp delete_draft_asset(_req, _repo, nil), do: :ok
+
+  defp delete_draft_asset(req, repo, %{"id" => id}) do
+    case Req.delete(req, url: "/repos/#{repo}/releases/assets/#{id}") do
+      {:ok, %Req.Response{status: 204}} -> :ok
+      result -> github_error(:delete_draft_asset, result)
+    end
+  end
+
+  defp uploaded?(asset, hash),
+    do: asset["state"] == "uploaded" and asset["digest"] == "sha256:#{hash}"
+
+  defp verify_uploaded(assets, expected) do
+    if length(assets) == map_size(expected) and
+         Enum.sort(Enum.map(assets, & &1["name"])) == Enum.sort(Map.keys(expected)) and
+         Enum.all?(assets, &uploaded?(&1, expected[&1["name"]])) do
+      :ok
+    else
+      {:error, :release_assets_do_not_match}
+    end
+  end
+
+  # Drafts can exist before GitHub exposes them from the release-by-tag endpoint.
+  defp find_draft_for_attach(req, repo, tag, true) do
+    with {:ok, releases} <- list_github_items(req, "/repos/#{repo}/releases") do
+      case Enum.find(releases, &(&1["draft"] and &1["tag_name"] == tag)) do
+        nil -> {:error, :release_not_found_for_attach}
+        release -> {:ok, release, :attach}
+      end
+    end
+  end
+
+  defp find_draft_for_attach(_req, _repo, _tag, _promote),
+    do: {:error, :release_not_found_for_attach}
+
+  defp list_github_items(req, url, page \\ 1) do
+    case Req.get(req, url: url, params: [per_page: 100, page: page]) do
+      {:ok, %Req.Response{status: 200, body: items}} when length(items) == 100 ->
+        with {:ok, rest} <- list_github_items(req, url, page + 1), do: {:ok, items ++ rest}
+
+      {:ok, %Req.Response{status: 200, body: items}} when is_list(items) ->
+        {:ok, items}
+
+      result ->
+        github_error(:list_items, result)
+    end
+  end
+
+  defp maybe_promote(req, repo, tag, %{"draft" => true} = release, true) do
+    with {:ok, latest} <- make_latest(req, repo, tag, release["prerelease"]) do
+      case Req.patch(req,
+             url: "/repos/#{repo}/releases/#{release["id"]}",
+             json: %{draft: false, make_latest: latest}
+           ) do
+        {:ok, %Req.Response{status: 200, body: %{"draft" => false} = published}} ->
+          {:ok, published}
+
+        result ->
+          github_error(:promote_release, result)
+      end
+    end
+  end
+
+  defp maybe_promote(_req, _repo, _tag, release, _promote), do: {:ok, release}
+
+  defp make_latest(_req, _repo, _tag, true), do: {:ok, "false"}
+
+  defp make_latest(req, repo, tag, _prerelease) do
+    case Req.get(req, url: "/repos/#{repo}/releases/latest") do
+      {:ok, %Req.Response{status: 404}} ->
+        {:ok, "true"}
+
+      {:ok, %Req.Response{status: 200, body: %{"tag_name" => latest}}} ->
+        with {:ok, version} <- Version.parse(String.trim_leading(tag, "v")),
+             {:ok, current} <- Version.parse(String.trim_leading(latest, "v")) do
+          {:ok, to_string(Version.compare(version, current) != :lt)}
+        else
+          :error -> {:ok, "legacy"}
+        end
+
+      result ->
+        github_error(:lookup_latest, result)
+    end
+  end
+
+  defp github_error(operation, {:ok, %Req.Response{status: status, body: body}}),
+    do: {:error, {:github_release_failed, operation, status, body}}
+
+  defp github_error(operation, {:error, reason}),
+    do: {:error, {:github_release_error, operation, reason}}
 
   defp upload_assets(req, release, assets) do
     upload_template = release["upload_url"]
@@ -438,10 +629,6 @@ defmodule Tinfoil.Publish do
       other -> other
     end
   end
-
-  # 64KB chunks balance syscall overhead against memory footprint; the body
-  # is streamed so a multi-hundred-MB asset never sits in RAM as a single binary.
-  @upload_chunk_bytes 64 * 1024
 
   defp upload_one(req, upload_template, path) do
     name = Path.basename(path)

@@ -106,7 +106,7 @@ defmodule Tinfoil.GeneratorTest do
 
       assert yaml =~ "id-token: write"
       assert yaml =~ "attestations: write"
-      assert yaml =~ "actions/attest-build-provenance@v2"
+      assert yaml =~ ~r|actions/attest-build-provenance@[0-9a-f]{40} # v2|
       assert yaml =~ "subject-path: _tinfoil/*.tar.gz, _tinfoil/*.zip"
     end
 
@@ -190,6 +190,12 @@ defmodule Tinfoil.GeneratorTest do
 
       assert yaml =~ "--attach"
       assert yaml =~ "name: Attach assets to GitHub Release"
+
+      assert length(Regex.scan(~r/publish_draft:\n.*\n +type: boolean\n +default: false/, yaml)) ==
+               2
+
+      assert yaml =~ "inputs.publish_draft && '--promote' || ''"
+      assert yaml =~ "group: tinfoil-release-publish\n      queue: max"
     end
 
     test "workflow_call passes the tag explicitly to every task that needs it" do
@@ -204,11 +210,12 @@ defmodule Tinfoil.GeneratorTest do
         |> Generator.render_workflow()
 
       for task <- ["tinfoil.build", "tinfoil.publish", "tinfoil.homebrew", "tinfoil.scoop"] do
-        assert yaml =~ ~r/mix #{Regex.escape(task)} [^\n]*--tag /,
+        assert yaml =~ ~r/mix #{Regex.escape(task)} [^\n]*--tag "\$TINFOIL_RELEASE_TAG"/,
                "#{task} should be given an explicit --tag"
       end
 
-      assert yaml =~ "inputs.tag || github.event.release.tag_name"
+      assert yaml =~ "TINFOIL_RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}"
+      assert yaml =~ "-e TINFOIL_RELEASE_TAG"
     end
 
     # #116: build was the one task left reading GITHUB_REF_NAME, and it runs
@@ -218,8 +225,7 @@ defmodule Tinfoil.GeneratorTest do
       yaml = build_config(trigger: :workflow_call) |> Generator.render_workflow()
 
       assert yaml =~
-               ~s(mix tinfoil.build --target "$target" ) <>
-                 ~s(--tag "${{ inputs.tag || github.event.release.tag_name }}")
+               ~s(mix tinfoil.build --target "$target" --tag "$TINFOIL_RELEASE_TAG")
     end
 
     test "other triggers leave the build step reading the ref" do
@@ -363,13 +369,15 @@ defmodule Tinfoil.GeneratorTest do
 
       assert yaml =~ "mix tinfoil.publish --input-dir artifacts"
       assert yaml =~ "GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}"
+      assert yaml =~ "\npermissions:\n  contents: read\n"
+      assert yaml =~ "\n    permissions:\n      contents: write\n    concurrency:"
       refute yaml =~ "softprops/action-gh-release"
     end
 
     test "build job caches deps per matrix target" do
       yaml = build_config() |> Generator.render_workflow()
 
-      assert yaml =~ "actions/cache@v5"
+      assert yaml =~ ~r|actions/cache@[0-9a-f]{40} # v5|
       # Build cache key includes the matrix target so each runner has its own
       assert yaml =~ ~s(key: ${{ runner.os }}-${{ matrix.id }}-mix-)
     end

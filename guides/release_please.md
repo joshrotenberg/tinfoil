@@ -161,12 +161,20 @@ on:
         description: "Tag to build and attach assets to. Defaults to the calling workflow's release event tag."
         required: false
         type: string
+      publish_draft:
+        description: "Publish the draft after verifying the uploaded assets."
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       tag:
         description: "Tag to build and attach assets to, e.g. v1.2.3"
         required: true
         type: string
+      publish_draft:
+        description: "Publish the draft after verifying the uploaded assets."
+        type: boolean
+        default: false
 ```
 
 Add a job to `release-please.yml` that calls it:
@@ -241,15 +249,17 @@ Two things to know:
   a job authenticated as `GITHUB_TOKEN` will not start a run. Pair it
   with Option 1, 2, or 3, or use `:workflow_call`, which has no such
   constraint.
-- `github: [draft: true]` has no effect in attach mode. Attach never
-  edits the release, so draft state belongs to whatever created it.
-  The generated workflow omits `--draft` accordingly.
+- `github: [draft: true]` applies to releases Tinfoil creates on a tag push.
 
-If release-please is configured to create a *draft* release, the
-`published` event does not fire until you publish it by hand. That is
-a deliberate human gate, not a failure, but it does mean the binaries
-appear a moment after the release does. `:workflow_call` is not
-affected, since it does not wait on an event at all.
+### Publish a release-please draft after verification
+
+Configure release-please with `"draft": true` and `"force-tag-creation": true`
+so both the draft and tag are ready before the build. Use `:workflow_call`
+and pass `publish_draft: true` alongside the tag. The publisher uses
+`--attach --promote`, verifies every archive and the checksum manifest, and
+publishes the draft with its curated release notes. To recover from an
+interrupted upload, rerun the job or manually dispatch it with the same tag
+and `publish_draft` enabled.
 
 ## Full example
 
