@@ -27,12 +27,9 @@ defmodule Tinfoil.PublishAttachTest do
     input = Path.join(tmp, "artifacts")
     File.mkdir_p!(input)
 
-    File.write!(Path.join(input, "my_cli-1.2.3-x86_64-unknown-linux-musl.tar.gz"), "bytes")
-
-    File.write!(
-      Path.join(input, "my_cli-1.2.3-x86_64-unknown-linux-musl.tar.gz.sha256"),
-      "aaa  my_cli-1.2.3-x86_64-unknown-linux-musl.tar.gz\n"
-    )
+    archive = Path.join(input, "my_cli-1.2.3-x86_64-unknown-linux-musl.tar.gz")
+    File.write!(archive, "bytes")
+    Tinfoil.Archive.sha256(archive)
 
     input
   end

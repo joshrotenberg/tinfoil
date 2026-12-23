@@ -60,9 +60,9 @@ tinfoil: [
   #     Your release workflow invokes this one directly with `uses:`,
   #     in the same run.
   #
-  # Both non-default triggers run the publish step with --attach, and
-  # `github: [draft: ...]` no longer applies since attach mode never
-  # edits the release.
+  # Both non-default triggers attach assets to the existing release.
+  # With :workflow_call, pass publish_draft: true to publish an existing
+  # draft after verifying the uploads. github.draft applies to tag pushes.
   #
   # Reach for :workflow_call when a stock release-please setup never
   # triggers anything: GitHub does not start workflow runs from events

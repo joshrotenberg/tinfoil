@@ -198,7 +198,7 @@ defmodule Tinfoil.Generator do
   # workflow that itself fired on a release event.
   @tag_expr "${{ inputs.tag || github.event.release.tag_name }}"
 
-  defp tag_flag(:workflow_call), do: ~s( --tag "#{@tag_expr}")
+  defp tag_flag(:workflow_call), do: ~s( --tag "$TINFOIL_RELEASE_TAG")
   defp tag_flag(_), do: ""
 
   # Same reason: checkout would otherwise take the caller's ref and build

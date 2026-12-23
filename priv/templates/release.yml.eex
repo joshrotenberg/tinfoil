@@ -11,23 +11,30 @@ on:<%= case @trigger do %><% :release_published -> %>
         description: "Tag to build and attach assets to. Defaults to the calling workflow's release event tag."
         required: false
         type: string
+      publish_draft:
+        description: "Publish the draft after verifying the uploaded assets."
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       tag:
         description: "Tag to build and attach assets to, e.g. v1.2.3"
         required: true
-        type: string<% _ -> %>
+        type: string
+      publish_draft:
+        description: "Publish the draft after verifying the uploaded assets."
+        type: boolean
+        default: false<% _ -> %>
   push:
     tags: ["v*"]<% end %>
 
 permissions:
-  contents: write<%= if @attestations do %>
-  id-token: write
-  attestations: write<% end %>
+  contents: read
 
 env:
   MIX_ENV: prod
-  APP_NAME: <%= @app %>
+  APP_NAME: <%= @app %><%= if @checkout_ref do %>
+  TINFOIL_RELEASE_TAG: <%= @checkout_ref %><% end %>
 
 jobs:
   build:
@@ -40,25 +47,30 @@ jobs:
             targets: "<%= entry.targets %>"
             runner: <%= entry.runner %>
             toolchain: <%= entry.toolchain %><% end %>
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}<%= if @attestations do %>
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write<% end %>
     defaults:
       run:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v5<%= if @checkout_ref do %>
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          persist-credentials: false<%= if @checkout_ref do %>
           ref: "<%= @checkout_ref %>"<% end %>
 
       - name: Set up Elixir/OTP
         if: matrix.toolchain == 'setup_beam'
-        uses: erlef/setup-beam@v1
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           elixir-version: "<%= @ci.elixir_version %>"
           otp-version: "<%= @ci.otp_version %>"
 
       - name: Cache mix deps, build and the packer
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             deps
@@ -84,7 +96,7 @@ jobs:
         env:
           TARGETS: ${{ matrix.targets }}
         run: |
-          docker run --rm -e MIX_ENV=prod -e TARGETS -e GITHUB_REF_NAME \
+          docker run --rm -e MIX_ENV=prod -e TARGETS -e GITHUB_REF_NAME<%= if @checkout_ref do %> -e TINFOIL_RELEASE_TAG<% end %> \
             -v "$PWD:/project" -w /project <%= @ci.alpine_image %> sh -euc '
               apk add --no-cache binutils build-base git patchelf
               mix local.hex --force
@@ -97,14 +109,14 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" _tinfoil _build deps
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binary-${{ matrix.id }}
           path: _tinfoil/*
           if-no-files-found: error
 <%= if @attestations do %>
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: _tinfoil/*.tar.gz, _tinfoil/*.zip
 <% end %>
@@ -113,26 +125,32 @@ jobs:
     name: Release
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: tinfoil-release-publish
+      queue: max
     steps:
       - name: Checkout
-        uses: actions/checkout@v5<%= if @checkout_ref do %>
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          persist-credentials: false<%= if @checkout_ref do %>
           ref: "<%= @checkout_ref %>"<% end %>
 
       - name: Set up Elixir/OTP
-        uses: erlef/setup-beam@v1
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           elixir-version: "<%= @ci.elixir_version %>"
           otp-version: "<%= @ci.otp_version %>"
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
           merge-multiple: true
 
       - name: Cache mix deps and build
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             deps
@@ -147,7 +165,7 @@ jobs:
       - name: <%= if @attach do %>Attach assets to GitHub Release<% else %>Publish GitHub Release<% end %>
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: mix tinfoil.publish --input-dir artifacts<%= if @attach do %> --attach<% else %><%= if @github.draft do %> --draft<% end %><% end %><%= @tag_flag %>
+        run: mix tinfoil.publish --input-dir artifacts<%= if @attach do %> --attach<%= if @trigger == :workflow_call do %> ${{ inputs.publish_draft && '--promote' || '' }}<% end %><% else %><%= if @github.draft do %> --draft<% end %><% end %><%= @tag_flag %>
 <%= if @homebrew.enabled do %>
   homebrew:
     name: Update Homebrew tap
@@ -155,12 +173,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5<%= if @checkout_ref do %>
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          persist-credentials: false<%= if @checkout_ref do %>
           ref: "<%= @checkout_ref %>"<% end %>
 
       - name: Set up Elixir/OTP
-        uses: erlef/setup-beam@v1
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           elixir-version: "<%= @ci.elixir_version %>"
           otp-version: "<%= @ci.otp_version %>"
@@ -169,13 +188,13 @@ jobs:
         run: mix deps.get
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
           merge-multiple: true
 <%= if @homebrew.auth == :deploy_key do %>
       - name: Set up SSH deploy key
-        uses: webfactory/ssh-agent@v0.10.0
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
         with:
           ssh-private-key: ${{ secrets.<%= @homebrew.deploy_key_secret %> }}
 <% end %>
@@ -191,12 +210,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5<%= if @checkout_ref do %>
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          persist-credentials: false<%= if @checkout_ref do %>
           ref: "<%= @checkout_ref %>"<% end %>
 
       - name: Set up Elixir/OTP
-        uses: erlef/setup-beam@v1
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           elixir-version: "<%= @ci.elixir_version %>"
           otp-version: "<%= @ci.otp_version %>"
@@ -205,13 +225,13 @@ jobs:
         run: mix deps.get
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
           merge-multiple: true
 <%= if @scoop.auth == :deploy_key do %>
       - name: Set up SSH deploy key
-        uses: webfactory/ssh-agent@v0.10.0
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
         with:
           ssh-private-key: ${{ secrets.<%= @scoop.deploy_key_secret %> }}
 <% end %>

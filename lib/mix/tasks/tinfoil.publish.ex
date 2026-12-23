@@ -2,8 +2,8 @@ defmodule Mix.Tasks.Tinfoil.Publish do
   @shortdoc "Create a GitHub Release and upload archive assets to it"
 
   @moduledoc """
-  Create a GitHub Release for the current tag and upload every
-  archive and checksum file found under the input directory.
+  Stage the GitHub release for the current tag, upload the archives and checksum
+  manifest, verify them, and publish the draft.
 
   Designed to run on a single CI runner after all matrix builds
   finish and archives are downloaded into one place. The generated
@@ -25,13 +25,15 @@ defmodule Mix.Tasks.Tinfoil.Publish do
                       (default `artifacts`)
     * `--tag`       — the release tag, e.g. `v1.2.3`. Defaults to
                       `GITHUB_REF_NAME`, which CI sets for tag pushes.
-    * `--draft`     — create the release as a draft
+    * `--draft`     — keep the verified release as a draft
     * `--attach`    — upload to the release that already exists for
                       this tag instead of creating one, leaving its
                       body, prerelease flag, and draft state alone.
                       Errors if no release exists. For projects where
                       something else (release-please, changesets)
                       already creates the release.
+    * `--promote`   — with `--attach`, verify and publish an existing draft.
+                      Use it to resume an interrupted upload.
     * `--replace`   — if a release for this tag already exists,
                       delete it (and its assets) and create a fresh
                       one. The git tag itself is untouched. Intended
@@ -64,6 +66,7 @@ defmodule Mix.Tasks.Tinfoil.Publish do
           draft: :boolean,
           replace: :boolean,
           attach: :boolean,
+          promote: :boolean,
           dry_run: :boolean
         ]
       )
@@ -74,7 +77,8 @@ defmodule Mix.Tasks.Tinfoil.Publish do
         {:error, reason} -> Mix.raise("tinfoil config error: #{inspect(reason)}")
       end
 
-    publish_opts = Keyword.take(opts, [:input_dir, :tag, :draft, :replace, :attach, :dry_run])
+    publish_opts =
+      Keyword.take(opts, [:input_dir, :tag, :draft, :replace, :attach, :promote, :dry_run])
 
     case Publish.publish(config, publish_opts) do
       {:ok, %{dry_run: true} = preview} ->
@@ -96,9 +100,9 @@ defmodule Mix.Tasks.Tinfoil.Publish do
       result.html_url,
       "\n",
       :green,
-      "* uploaded ",
+      "* release assets ",
       :reset,
-      "#{length(result.uploaded)} assets"
+      "(#{length(result.uploaded)})"
     ])
 
     Enum.each(result.uploaded, fn name ->
@@ -111,7 +115,8 @@ defmodule Mix.Tasks.Tinfoil.Publish do
     Mix.shell().info("  repo:       #{preview.repo}")
     Mix.shell().info("  tag:        #{preview.tag}")
     Mix.shell().info("  mode:       #{preview.mode}")
-    Mix.shell().info("  draft:      #{release_field(preview, preview.draft)}")
+    Mix.shell().info("  promote:    #{preview.promote}")
+    Mix.shell().info("  draft:      #{preview_draft(preview)}")
     Mix.shell().info("  prerelease: #{release_field(preview, preview.prerelease)}")
     Mix.shell().info("  assets:")
 
@@ -125,6 +130,9 @@ defmodule Mix.Tasks.Tinfoil.Publish do
   defp describe_mode(:create), do: "created release"
   defp describe_mode(:attach), do: "attached to release"
   defp describe_mode(:replace), do: "replaced release"
+
+  defp preview_draft(%{mode: :attach, promote: true}), do: "publish after verification"
+  defp preview_draft(preview), do: release_field(preview, preview.draft)
 
   # Attach mode never writes these fields, so reporting a computed value
   # would imply tinfoil is about to set something it will not touch.
@@ -150,9 +158,7 @@ defmodule Mix.Tasks.Tinfoil.Publish do
   defp format_error(:release_already_exists_no_replace),
     do:
       "a release for this tag already exists on GitHub. " <>
-        "Re-run with --attach to upload the assets to it and leave the " <>
-        "release itself alone, with --replace to delete and recreate it, " <>
-        "or push a new tag."
+        "Use --attach --promote to resume publishing a draft, or --attach to only upload assets."
 
   defp format_error(:release_not_found_for_attach),
     do:
@@ -166,6 +172,14 @@ defmodule Mix.Tasks.Tinfoil.Publish do
     do:
       "--attach and --replace are mutually exclusive: --attach preserves " <>
         "the existing release, --replace deletes it. Pick one."
+
+  defp format_error(:promote_requires_attach), do: "--promote requires --attach"
+
+  defp format_error(:invalid_checksum_manifest),
+    do: "checksums-sha256.txt must match every archive in the input directory"
+
+  defp format_error(:release_assets_do_not_match),
+    do: "GitHub's uploaded asset names, states or SHA-256 digests differ from the local files"
 
   defp format_error({:find_release_failed, status, body}),
     do:

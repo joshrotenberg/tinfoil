@@ -8,7 +8,8 @@ Scoop manifest. All configured in the `:tinfoil` keyword.
 ## GitHub Release
 
 Generated unconditionally. `mix tinfoil.publish` creates the
-release, attaches every archive, and adds `checksums-sha256.txt`.
+release as a draft, uploads every archive and `checksums-sha256.txt`,
+and verifies their SHA-256 digests with GitHub before publishing.
 Tags matching `prerelease_pattern` (default: `-rc`, `-beta`,
 `-alpha`) are marked as prereleases.
 
