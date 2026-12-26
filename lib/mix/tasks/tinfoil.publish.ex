@@ -42,6 +42,7 @@ defmodule Mix.Tasks.Tinfoil.Publish do
     * `--dry-run`   — print what would be published (repo, tag,
                       draft/prerelease flags, asset list + sizes)
                       and exit without touching the GitHub API.
+    * `--require-all` — require the staged archives to match the configured targets.
 
   `--attach` and `--replace` are mutually exclusive: one preserves the
   existing release, the other destroys it.
@@ -67,6 +68,7 @@ defmodule Mix.Tasks.Tinfoil.Publish do
           replace: :boolean,
           attach: :boolean,
           promote: :boolean,
+          require_all: :boolean,
           dry_run: :boolean
         ]
       )
@@ -78,7 +80,16 @@ defmodule Mix.Tasks.Tinfoil.Publish do
       end
 
     publish_opts =
-      Keyword.take(opts, [:input_dir, :tag, :draft, :replace, :attach, :promote, :dry_run])
+      Keyword.take(opts, [
+        :input_dir,
+        :tag,
+        :draft,
+        :replace,
+        :attach,
+        :promote,
+        :require_all,
+        :dry_run
+      ])
 
     case Publish.publish(config, publish_opts) do
       {:ok, %{dry_run: true} = preview} ->
@@ -151,6 +162,10 @@ defmodule Mix.Tasks.Tinfoil.Publish do
 
   defp format_error({:missing_input_dir, dir}),
     do: "input directory #{inspect(dir)} does not exist"
+
+  defp format_error({:release_archive_set_mismatch, missing, unexpected}),
+    do:
+      "staged archives differ from the configured targets (missing: #{inspect(missing)}, unexpected: #{inspect(unexpected)})"
 
   defp format_error({:create_release_failed, status, body}),
     do: "GitHub refused to create the release (HTTP #{status}): #{inspect(body)}"
