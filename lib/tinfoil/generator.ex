@@ -192,7 +192,7 @@ defmodule Tinfoil.Generator do
       attestations: config.attestations
     ]
 
-    render_release_yml(assigns)
+    String.trim_trailing(render_release_yml(assigns)) <> "\n"
   end
 
   # Whichever trigger is in play, the question the workflow needs
