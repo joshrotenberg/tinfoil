@@ -41,6 +41,7 @@ defmodule Tinfoil.Publish do
           replace: boolean() | nil,
           attach: boolean() | nil,
           promote: boolean() | nil,
+          require_all: boolean() | nil,
           dry_run: boolean() | nil,
           req: Req.Request.t() | nil
         ]
@@ -123,6 +124,7 @@ defmodule Tinfoil.Publish do
           | :promote_requires_attach
           | :invalid_checksum_manifest
           | :release_assets_do_not_match
+          | {:release_archive_set_mismatch, [String.t()], [String.t()]}
           | {:github_release_failed, atom(), non_neg_integer(), term()}
           | {:github_release_error, atom(), term()}
           | {:missing_input_dir, Path.t()}
@@ -218,7 +220,7 @@ defmodule Tinfoil.Publish do
          {:ok, tag} <- fetch_tag(opts),
          :ok <- ensure_input_dir(input_dir),
          {:ok, req} <- build_req(opts),
-         {:ok, assets, expected} <- prepare_assets(input_dir, mode, opts),
+         {:ok, assets, expected} <- prepare_assets(config, input_dir, mode, opts),
          {:ok, release, resolved_mode} <- resolve_release(mode, req, repo, tag, config, opts),
          {:ok, uploaded} <- stage_assets(req, repo, release, assets, expected),
          {:ok, release} <- maybe_promote(req, repo, tag, release, promote?(mode, config, opts)) do
@@ -243,7 +245,7 @@ defmodule Tinfoil.Publish do
          {:ok, repo} <- fetch_repo(config),
          {:ok, tag} <- fetch_tag(opts),
          :ok <- ensure_input_dir(input_dir),
-         {:ok, assets, _expected} <- prepare_assets(input_dir, mode, opts) do
+         {:ok, assets, _expected} <- prepare_assets(config, input_dir, mode, opts) do
       asset_descriptors =
         Enum.map(assets, fn path ->
           %{name: Path.basename(path), path: path, size: File.stat!(path).size}
@@ -455,16 +457,33 @@ defmodule Tinfoil.Publish do
     end
   end
 
-  defp prepare_assets(input_dir, mode, opts) do
+  defp prepare_assets(config, input_dir, mode, opts) do
     manifest = Archive.combined_checksums(input_dir)
     assets = list_assets(input_dir)
+    verify_upload? = mode != :attach or opts[:promote] == true
+    verify_local? = verify_upload? or opts[:require_all] == true
 
-    if mode == :attach and !opts[:promote] do
-      {:ok, assets, nil}
-    else
-      with {:ok, expected} <- expected_assets(assets, manifest), do: {:ok, assets, expected}
+    with :ok <- require_archives(config, assets -- [manifest], opts[:require_all]),
+         {:ok, expected} <- local_digests(assets, manifest, verify_local?) do
+      {:ok, assets, if(verify_upload?, do: expected)}
     end
   end
+
+  defp local_digests(assets, manifest, true), do: expected_assets(assets, manifest)
+  defp local_digests(_assets, _manifest, false), do: {:ok, nil}
+
+  defp require_archives(config, archives, true) do
+    required = config.targets |> Enum.map(&Config.archive_filename(config, &1)) |> Enum.sort()
+    staged = archives |> Enum.map(&Path.basename/1) |> Enum.sort()
+
+    if required == staged do
+      :ok
+    else
+      {:error, {:release_archive_set_mismatch, required -- staged, staged -- required}}
+    end
+  end
+
+  defp require_archives(_config, _archives, _require_all), do: :ok
 
   defp expected_assets(assets, manifest) do
     archives = assets -- [manifest]

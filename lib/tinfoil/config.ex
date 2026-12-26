@@ -101,7 +101,8 @@ defmodule Tinfoil.Config do
          {:ok, prerelease_pattern} <- fetch_prerelease_pattern(tinfoil),
          {:ok, homebrew} <- fetch_homebrew(tinfoil, project),
          {:ok, scoop} <- fetch_scoop(tinfoil, project),
-         {:ok, pack} <- fetch_pack(tinfoil) do
+         {:ok, pack} <- fetch_pack(tinfoil),
+         {:ok, ci} <- fetch_ci(tinfoil) do
       config = %__MODULE__{
         app: app,
         version: Keyword.fetch!(project, :version),
@@ -123,7 +124,7 @@ defmodule Tinfoil.Config do
         extra_artifacts: extra_artifacts,
         single_runner_per_os: Keyword.get(tinfoil, :single_runner_per_os, false),
         attestations: Keyword.get(tinfoil, :attestations, true),
-        ci: merge_ci(Keyword.get(tinfoil, :ci, []))
+        ci: ci
       }
 
       {:ok, config}
@@ -489,6 +490,67 @@ defmodule Tinfoil.Config do
 
     %{merged | manifest_name: manifest_name}
   end
+
+  defp fetch_ci(tinfoil) do
+    ci = merge_ci(Keyword.get(tinfoil, :ci, []))
+
+    with {:ok, source} <- macos_source(ci[:macos_source]),
+         :ok <- verify_script(ci[:verify]),
+         :ok <- runner_overrides(ci[:runners], :runners, &is_atom/1),
+         :ok <- runner_overrides(ci[:verify_runners], :verify_runners, &is_binary/1) do
+      {:ok, Map.put(ci, :macos_source, source)}
+    end
+  end
+
+  defp macos_source(nil), do: {:ok, nil}
+
+  defp macos_source(source) when is_list(source) do
+    if Keyword.keyword?(source) do
+      script = source[:script]
+      prefix = Keyword.get(source, :prefix, "tinfoil-beam")
+
+      if script_path?(script) and runner_label?(prefix) and not String.starts_with?(prefix, ".") do
+        {:ok, %{script: script, prefix: prefix}}
+      else
+        {:error, {:invalid_ci_option, :macos_source}}
+      end
+    else
+      {:error, {:invalid_ci_option, :macos_source}}
+    end
+  end
+
+  defp macos_source(_), do: {:error, {:invalid_ci_option, :macos_source}}
+
+  defp verify_script(nil), do: :ok
+
+  defp verify_script(path) do
+    if script_path?(path), do: :ok, else: {:error, {:invalid_ci_option, :verify}}
+  end
+
+  defp script_path?(path) when is_binary(path) do
+    Path.type(path) == :relative and ".." not in Path.split(path) and
+      Regex.match?(~r/\A[A-Za-z0-9_][A-Za-z0-9_\/.-]*\z/, path)
+  end
+
+  defp script_path?(_), do: false
+
+  defp runner_overrides(nil, _key, _key_type), do: :ok
+
+  defp runner_overrides(overrides, key, key_type) do
+    if is_map(overrides) and
+         Enum.all?(overrides, fn {name, label} ->
+           key_type.(name) and runner_label?(label)
+         end) do
+      :ok
+    else
+      {:error, {:invalid_ci_option, key}}
+    end
+  end
+
+  defp runner_label?(value) when is_binary(value),
+    do: Regex.match?(~r/\A[A-Za-z0-9_.-]+\z/, value)
+
+  defp runner_label?(_), do: false
 
   defp merge_ci(user) do
     defaults = %{

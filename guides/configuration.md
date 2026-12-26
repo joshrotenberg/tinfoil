@@ -145,12 +145,31 @@ tinfoil: [
     # Image for the Linux builds, which run inside Alpine so the
     # release carries musl and runs on any distribution. Defaults to
     # the official image for the versions above.
-    alpine_image: "elixir:1.19-otp-28-alpine"
+    alpine_image: "elixir:1.19-otp-28-alpine",
+
+    # Optional build-runner overrides by target.
+    runners: %{darwin_arm64: "macos-26"},
+
+    # Optional source toolchain for macOS. The script receives an install
+    # prefix and puts its toolchain in otp/bin and elixir/bin there.
+    macos_source: [script: "scripts/build_macos_toolchain.sh", prefix: "tinfoil-beam"],
+
+    # Optional smoke script in a separate job. It receives the downloaded
+    # artifact directory, including archives and their .sha256 sidecars.
+    verify: "scripts/verify_release.sh",
+    verify_runners: %{"macos-26" => "macos-15"}
   ]
 ]
 ```
 
 ## How it's loaded
+
+The macOS source toolchain is cached by architecture and the contents of
+its build script. Archive configuration can read `TINFOIL_MACOS_PREFIX`
+during that build, for example to include a dependency's license. Set
+`min_macos` to check the deployment target of the finished executable.
+The smoke script runs without a BEAM toolchain installed by Tinfoil and
+receives the build entry's targets in `TINFOIL_TARGETS`.
 
 `Tinfoil.Config.load/1` reads the keyword, validates it, and
 auto-detects a handful of values (Elixir and OTP versions, GitHub
