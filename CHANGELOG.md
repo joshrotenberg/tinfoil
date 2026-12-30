@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.3.0](https://github.com/joshrotenberg/tinfoil/compare/v0.2.22...v0.3.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* pack releases with the Tinfoil packer instead of Burrito ([#129](https://github.com/joshrotenberg/tinfoil/issues/129))
+
+### Features
+
+* mix tinfoil.install and mix tinfoil.pack around the prebuilt packer ([#128](https://github.com/joshrotenberg/tinfoil/issues/128)) ([65fb27d](https://github.com/joshrotenberg/tinfoil/commit/65fb27d6b91e2af74d9303697e900d18a24b0635))
+* pack releases with the Tinfoil packer instead of Burrito ([#129](https://github.com/joshrotenberg/tinfoil/issues/129)) ([71765e9](https://github.com/joshrotenberg/tinfoil/commit/71765e982d2e598e224177ac6b11c312ad16d03d))
+* **release:** verify generated release builds before publishing ([b2f3749](https://github.com/joshrotenberg/tinfoil/commit/b2f374923954f7decbf097ee01caa4d29c4dca1b))
+
+
+### Bug Fixes
+
+* **cli:** repair first-run packing and installer path ([5d3c62c](https://github.com/joshrotenberg/tinfoil/commit/5d3c62c77310f1b15940a0935b3624d8cb740018))
+* **deps:** update Mint to 1.12.2 ([63a1b12](https://github.com/joshrotenberg/tinfoil/commit/63a1b12e50ff4754c78fe3afecc881ccf39216e9))
+* **packer:** write one checksum format for every target ([#126](https://github.com/joshrotenberg/tinfoil/issues/126)) ([69b4c49](https://github.com/joshrotenberg/tinfoil/commit/69b4c49cc5f6ef4a2337765ec8799db5db472f88))
+* **release:** build without shared workflow caches ([#142](https://github.com/joshrotenberg/tinfoil/issues/142)) ([2f3b9a2](https://github.com/joshrotenberg/tinfoil/commit/2f3b9a2c3a07cb14e7b5f9a274026124911b69c0))
+* **release:** verify draft assets before publication ([d49880c](https://github.com/joshrotenberg/tinfoil/commit/d49880c4acca341e81cf098fb10c360a1ec6f242))
+
 ## [0.2.22](https://github.com/joshrotenberg/tinfoil/compare/v0.2.21...v0.2.22) (2026-07-25)
 
 
