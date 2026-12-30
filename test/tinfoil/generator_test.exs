@@ -198,6 +198,37 @@ defmodule Tinfoil.GeneratorTest do
       assert yaml =~ "group: tinfoil-release-publish\n      queue: max"
     end
 
+    test "source toolchain and a separate smoke matrix gate both release and preview" do
+      yaml =
+        build_config(
+          trigger: :workflow_call,
+          min_macos: "14.0",
+          ci: [
+            macos_source: [script: "scripts/build_otp.sh", prefix: "project-beam"],
+            runners: %{darwin_arm64: "macos-26"},
+            verify_runners: %{"macos-26" => "macos-15"},
+            verify: "scripts/smoke.sh"
+          ]
+        )
+        |> Generator.render_workflow()
+
+      assert yaml =~ "runner: macos-26\n            toolchain: macos_source"
+      assert yaml =~ "path: ${{ runner.temp }}/project-beam"
+      assert yaml =~ ~s(run: bash "$TINFOIL_MACOS_SOURCE" "$TINFOIL_MACOS_PREFIX")
+      assert yaml =~ "verify:\n    name: Verify"
+      assert yaml =~ "targets: \"darwin_arm64\"\n            runner: macos-15"
+      assert yaml =~ ~s(run: bash "$TINFOIL_VERIFY_SCRIPT" assets)
+      assert length(Regex.scan(~r/needs: verify/, yaml)) == 2
+
+      [preview, release] =
+        yaml |> String.split("\n  preview:\n") |> List.last() |> String.split("\n  release:\n")
+
+      assert preview =~ "--dry-run --require-all"
+      refute preview =~ "GITHUB_TOKEN"
+      refute preview =~ "contents: write"
+      assert release =~ "if: ${{ !inputs.preview }}"
+    end
+
     test "workflow_call passes the tag explicitly to every task that needs it" do
       # GITHUB_REF_NAME is the *caller's* ref on a workflow_call run, so
       # none of these can infer the tag from the environment.
@@ -241,7 +272,11 @@ defmodule Tinfoil.GeneratorTest do
       yaml = build_config(trigger: :workflow_call) |> Generator.render_workflow()
 
       checkouts = yaml |> String.split("\n") |> Enum.count(&(&1 =~ "actions/checkout@"))
-      refs = yaml |> String.split("\n") |> Enum.count(&(&1 =~ ~r/ref: "\$\{\{ inputs.tag/))
+
+      refs =
+        yaml
+        |> String.split("\n")
+        |> Enum.count(&(&1 =~ ~r/ref: "\$\{\{ inputs.preview && github.sha \|\| inputs.tag/))
 
       assert checkouts > 0
       assert refs == checkouts, "every checkout should pin the tag ref"

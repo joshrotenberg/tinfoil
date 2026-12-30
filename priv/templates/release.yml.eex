@@ -15,6 +15,10 @@ on:<%= case @trigger do %><% :release_published -> %>
         description: "Publish the draft after verifying the uploaded assets."
         type: boolean
         default: false
+      preview:
+        description: "Build and verify the selected ref without publishing."
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       tag:
@@ -23,6 +27,10 @@ on:<%= case @trigger do %><% :release_published -> %>
         type: string
       publish_draft:
         description: "Publish the draft after verifying the uploaded assets."
+        type: boolean
+        default: false
+      preview:
+        description: "Build and verify the selected ref without publishing."
         type: boolean
         default: false<% _ -> %>
   push:
@@ -33,8 +41,8 @@ permissions:
 
 env:
   MIX_ENV: prod
-  APP_NAME: <%= @app %><%= if @checkout_ref do %>
-  TINFOIL_RELEASE_TAG: <%= @checkout_ref %><% end %>
+  APP_NAME: <%= @app %><%= if @release_tag do %>
+  TINFOIL_RELEASE_TAG: <%= @release_tag %><% end %>
 
 jobs:
   build:
@@ -68,6 +76,41 @@ jobs:
         with:
           elixir-version: "<%= @ci.elixir_version %>"
           otp-version: "<%= @ci.otp_version %>"
+<%= if source = @ci[:macos_source] do %>
+      - name: Cache the macOS source toolchain
+        if: matrix.toolchain == 'macos_source'
+        id: macos-toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          TINFOIL_MACOS_SOURCE: "<%= source.script %>"
+        with:
+          path: ${{ runner.temp }}/<%= source.prefix %>
+          key: <%= @macos_cache_key %>-${{ runner.arch }}-${{ hashFiles(env.TINFOIL_MACOS_SOURCE) }}
+
+      - name: Build the macOS source toolchain
+        if: matrix.toolchain == 'macos_source' && steps.macos-toolchain.outputs.cache-hit != 'true'
+        env:
+          TINFOIL_MACOS_SOURCE: "<%= source.script %>"
+          TINFOIL_MACOS_PREFIX: ${{ runner.temp }}/<%= source.prefix %>
+        run: bash "$TINFOIL_MACOS_SOURCE" "$TINFOIL_MACOS_PREFIX"
+
+      - name: Set up the macOS source toolchain
+        if: matrix.toolchain == 'macos_source'
+        env:
+          TINFOIL_MACOS_PREFIX: ${{ runner.temp }}/<%= source.prefix %>
+          TINFOIL_MIN_MACOS: <%= Jason.encode!(@min_macos) %>
+        run: |
+          printf '%s\n' "$TINFOIL_MACOS_PREFIX/elixir/bin" "$TINFOIL_MACOS_PREFIX/otp/bin" >> "$GITHUB_PATH"
+          printf 'TINFOIL_MACOS_PREFIX=%s\n' "$TINFOIL_MACOS_PREFIX" >> "$GITHUB_ENV"
+          if [[ -n "$TINFOIL_MIN_MACOS" ]]; then
+            printf 'MACOSX_DEPLOYMENT_TARGET=%s\n' "$TINFOIL_MIN_MACOS" >> "$GITHUB_ENV"
+          fi
+      - name: Install Mix tooling for the source toolchain
+        if: matrix.toolchain == 'macos_source'
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+<% end %>
 
       - name: Cache mix deps, build and the packer
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -80,10 +123,12 @@ jobs:
             ${{ runner.os }}-${{ matrix.id }}-mix-
 
       - name: Build, pack and archive
-        if: matrix.toolchain == 'setup_beam'
+        if: matrix.toolchain != 'alpine'
+        env:
+          TARGETS: ${{ matrix.targets }}
         run: |
           mix deps.get --only prod
-          for target in $(echo "${{ matrix.targets }}" | tr ',' ' '); do
+          for target in $(echo "$TARGETS" | tr ',' ' '); do
             mix tinfoil.build --target "$target"<%= @tag_flag %>
           done
 
@@ -115,15 +160,74 @@ jobs:
           path: _tinfoil/*
           if-no-files-found: error
 <%= if @attestations do %>
-      - name: Attest build provenance
+      - name: Attest build provenance<%= if @trigger == :workflow_call do %>
+        if: ${{ !inputs.preview }}<% end %>
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: _tinfoil/*.tar.gz, _tinfoil/*.zip
 <% end %>
+<%= if verify = @ci[:verify] do %>
+  verify:
+    name: Verify ${{ matrix.id }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:<%= for entry <- @build_entries do %>
+          - id: <%= entry.id %>
+            targets: "<%= entry.targets %>"
+            runner: <%= entry.verify_runner %><% end %>
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false<%= if @checkout_ref do %>
+          ref: "<%= @checkout_ref %>"<% end %>
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binary-${{ matrix.id }}
+          path: assets
+      - name: Smoke-test the uploaded archives
+        shell: bash
+        env:
+          TINFOIL_VERIFY_SCRIPT: "<%= verify %>"
+          TINFOIL_TARGETS: ${{ matrix.targets }}
+        run: bash "$TINFOIL_VERIFY_SCRIPT" assets
+<% end %>
+<%= if @trigger == :workflow_call do %>
+  preview:
+    name: Verify release assets without publishing
+    if: inputs.preview
+    needs: <%= if @ci[:verify], do: "verify", else: "build" %>
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          ref: "<%= @checkout_ref %>"
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          elixir-version: "<%= @ci.elixir_version %>"
+          otp-version: "<%= @ci.otp_version %>"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: binary-*
+          path: artifacts
+          merge-multiple: true
+      - run: mix deps.get
+      - name: Check the full asset set and SHA-256 manifest
+        run: mix tinfoil.publish --input-dir artifacts --dry-run --require-all<%= @tag_flag %>
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-checksums
+          path: artifacts/checksums-sha256.txt
+          if-no-files-found: error
+<% end %>
 
   release:
-    name: Release
-    needs: build
+    name: Release<%= if @trigger == :workflow_call do %>
+    if: ${{ !inputs.preview }}<% end %>
+    needs: <%= if @ci[:verify], do: "verify", else: "build" %>
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -146,6 +250,7 @@ jobs:
       - name: Download all artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: binary-*
           path: artifacts
           merge-multiple: true
 
@@ -165,7 +270,7 @@ jobs:
       - name: <%= if @attach do %>Attach assets to GitHub Release<% else %>Publish GitHub Release<% end %>
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: mix tinfoil.publish --input-dir artifacts<%= if @attach do %> --attach<%= if @trigger == :workflow_call do %> ${{ inputs.publish_draft && '--promote' || '' }}<% end %><% else %><%= if @github.draft do %> --draft<% end %><% end %><%= @tag_flag %>
+        run: mix tinfoil.publish --input-dir artifacts<%= if @attach do %> --attach<%= if @trigger == :workflow_call do %> ${{ inputs.publish_draft && '--promote' || '' }}<% end %><% else %><%= if @github.draft do %> --draft<% end %><% end %> --require-all<%= @tag_flag %>
 <%= if @homebrew.enabled do %>
   homebrew:
     name: Update Homebrew tap

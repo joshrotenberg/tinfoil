@@ -209,6 +209,12 @@ of a `workflow_call` run inheriting the *caller's* ref:
 re-run from the Actions tab by typing the tag, without retagging.
 The tag-push trigger cannot offer that.
 
+To rehearse publication from a branch, select that branch and set
+`preview: true`. Provide a tag matching the version in its `mix.exs`.
+The workflow builds the selected ref, runs the configured smoke checks,
+and saves the combined checksum manifest as an Actions artifact after
+matching the archives to the configured targets.
+
 Publishing still runs in `--attach` mode, since release-please created
 the release earlier in the same run. See the next section.
 

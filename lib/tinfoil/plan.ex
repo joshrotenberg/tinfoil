@@ -114,13 +114,18 @@ defmodule Tinfoil.Plan do
 
     %{
       target: target,
-      runner: spec.runner,
+      runner: Map.get(config.ci[:runners] || %{}, target, spec.runner),
       triple: spec.triple,
       os_family: spec.os_family,
-      toolchain: Map.get(spec, :toolchain, :setup_beam),
+      toolchain: toolchain(spec, config.ci),
       archive: Config.archive_filename(config, target)
     }
   end
+
+  defp toolchain(%{os_family: :darwin}, %{macos_source: source}) when not is_nil(source),
+    do: :macos_source
+
+  defp toolchain(spec, _ci), do: Map.get(spec, :toolchain, :setup_beam)
 
   defp flat_entry(%{target: target, runner: runner, toolchain: toolchain}) do
     %{id: to_string(target), targets: to_string(target), runner: runner, toolchain: toolchain}

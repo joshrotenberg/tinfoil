@@ -163,23 +163,36 @@ defmodule Tinfoil.Generator do
   @spec render_workflow(Config.t()) :: String.t()
   def render_workflow(%Config{} = config) do
     plan = Tinfoil.Plan.build(config)
+    verify_runners = config.ci[:verify_runners] || %{}
+    build_entries = Tinfoil.Plan.build_entries(plan)
+
+    entries =
+      Enum.map(build_entries, fn entry ->
+        Map.put(entry, :verify_runner, Map.get(verify_runners, entry.runner, entry.runner))
+      end)
+
+    min_macos = Keyword.get(config.pack, :min_macos, "")
+    [macos_major | _] = String.split(min_macos, ".")
 
     assigns = [
       tinfoil_version: tinfoil_version(),
       app: config.app,
-      build_entries: Tinfoil.Plan.build_entries(plan),
+      build_entries: entries,
+      macos_cache_key: "macos" <> String.replace(macos_major, ~r/[^0-9]/, ""),
+      min_macos: min_macos,
       ci: config.ci,
       trigger: config.trigger,
       attach: attach?(config.trigger),
       tag_flag: tag_flag(config.trigger),
       checkout_ref: checkout_ref(config.trigger),
+      release_tag: release_tag(config.trigger),
       github: config.github,
       homebrew: config.homebrew,
       scoop: config.scoop,
       attestations: config.attestations
     ]
 
-    render_release_yml(assigns)
+    String.trim_trailing(render_release_yml(assigns)) <> "\n"
   end
 
   # Whichever trigger is in play, the question the workflow needs
@@ -197,6 +210,10 @@ defmodule Tinfoil.Generator do
   # `github.event.release.tag_name` fallback covers being called from a
   # workflow that itself fired on a release event.
   @tag_expr "${{ inputs.tag || github.event.release.tag_name }}"
+  @checkout_expr "${{ inputs.preview && github.sha || inputs.tag || github.event.release.tag_name }}"
+
+  defp release_tag(:workflow_call), do: @tag_expr
+  defp release_tag(_), do: nil
 
   defp tag_flag(:workflow_call), do: ~s( --tag "$TINFOIL_RELEASE_TAG")
   defp tag_flag(_), do: ""
@@ -205,7 +222,7 @@ defmodule Tinfoil.Generator do
   # whatever is on that branch now, which is not necessarily the commit
   # the tag points at. An empty `ref:` is what actions/checkout already
   # defaults to, so the other triggers omit the key entirely.
-  defp checkout_ref(:workflow_call), do: @tag_expr
+  defp checkout_ref(:workflow_call), do: @checkout_expr
   defp checkout_ref(_), do: nil
 
   @doc false

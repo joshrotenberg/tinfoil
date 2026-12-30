@@ -575,6 +575,27 @@ defmodule Tinfoil.PublishTest do
 
   describe "publish/2 dry-run" do
     @tag :tmp_dir
+    test "can require the exact archive names from the target plan", %{tmp_dir: input} do
+      config = build_config()
+      [present, missing] = Enum.map(config.targets, &Config.archive_filename(config, &1))
+      archive(input, present, "target one")
+      archive(input, "other.zip", "not a planned asset")
+      opts = [dry_run: true, require_all: true, input_dir: input, tag: "v1.2.3"]
+
+      assert {:error, {:release_archive_set_mismatch, [^missing], ["other.zip"]}} =
+               Publish.publish(config, opts)
+
+      File.rm!(Path.join(input, "other.zip"))
+      File.rm!(Path.join(input, "other.zip.sha256"))
+      archive(input, missing, "target two")
+
+      assert {:ok, %{assets: assets}} = Publish.publish(config, opts)
+
+      assert Enum.sort(Enum.map(assets, & &1.name)) ==
+               Enum.sort([present, missing, "checksums-sha256.txt"])
+    end
+
+    @tag :tmp_dir
     test "returns a preview without touching GitHub", %{tmp_dir: tmp} do
       input = Path.join(tmp, "artifacts")
       File.mkdir_p!(input)
