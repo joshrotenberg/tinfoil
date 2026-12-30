@@ -8,7 +8,7 @@ publish = false
 anyhow = "1"
 object = { version = "0.37.3", default-features = false, features = ["read", "std"] }
 tempfile = "3.27"
-walkdir = "2"
+walkdir = "3"
 
 [target.'cfg(unix)'.dependencies]
 pathdiff = "0.2"

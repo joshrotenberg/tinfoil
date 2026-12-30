@@ -18,4 +18,4 @@ object = { version = "0.37.3", default-features = false, features = ["read_core"
 object = { version = "0.37.3", default-features = false, features = ["read_core", "pe", "std", "unaligned"] }
 
 [target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
-walkdir = "2"
+walkdir = "3"
