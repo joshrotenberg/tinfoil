@@ -60,6 +60,7 @@ end
 On a fresh `mix new` project:
 
 ```sh
+mix archive.install hex tinfoil
 mix tinfoil.init --install   # splices dep + starter config into mix.exs
 mix tinfoil.init             # generates .github/workflows/release.yml
 git add . && git commit -m "feat: add tinfoil"
@@ -80,6 +81,7 @@ Full docs live on [hexdocs.pm/tinfoil](https://hexdocs.pm/tinfoil):
 | Guide | What's in it |
 |-------|--------------|
 | [Getting started](https://hexdocs.pm/tinfoil/getting_started.html) | Install, configure, try it locally, first release. |
+| [Migrating from Tinfoil 0.2](https://hexdocs.pm/tinfoil/migrating_from_02.html) | Replace Burrito and regenerate the release workflow. |
 | [Configuration](https://hexdocs.pm/tinfoil/configuration.html) | Every option in the `:tinfoil` keyword. |
 | [Targets and runners](https://hexdocs.pm/tinfoil/targets.html) | Target matrix, runners and toolchains, how the executable starts, NIFs. |
 | [Distribution](https://hexdocs.pm/tinfoil/distribution.html) | Homebrew, Scoop, installers, prerelease handling, attestations. |
