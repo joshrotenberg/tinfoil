@@ -172,13 +172,11 @@ defmodule Tinfoil.Generator do
       end)
 
     min_macos = Keyword.get(config.pack, :min_macos, "")
-    [macos_major | _] = String.split(min_macos, ".")
 
     assigns = [
       tinfoil_version: tinfoil_version(),
       app: config.app,
       build_entries: entries,
-      macos_cache_key: "macos" <> String.replace(macos_major, ~r/[^0-9]/, ""),
       min_macos: min_macos,
       ci: config.ci,
       trigger: config.trigger,

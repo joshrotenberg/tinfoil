@@ -213,7 +213,7 @@ defmodule Tinfoil.GeneratorTest do
         |> Generator.render_workflow()
 
       assert yaml =~ "runner: macos-26\n            toolchain: macos_source"
-      assert yaml =~ "path: ${{ runner.temp }}/project-beam"
+      assert yaml =~ "TINFOIL_MACOS_PREFIX: ${{ runner.temp }}/project-beam"
       assert yaml =~ ~s(run: bash "$TINFOIL_MACOS_SOURCE" "$TINFOIL_MACOS_PREFIX")
       assert yaml =~ "verify:\n    name: Verify"
       assert yaml =~ "targets: \"darwin_arm64\"\n            runner: macos-15"
@@ -409,18 +409,20 @@ defmodule Tinfoil.GeneratorTest do
       refute yaml =~ "softprops/action-gh-release"
     end
 
-    test "build job caches deps per matrix target" do
-      yaml = build_config() |> Generator.render_workflow()
+    test "release workflows build from fresh dependencies and toolchains" do
+      for trigger <- [:tag_push, :release_published, :workflow_call] do
+        yaml =
+          build_config(
+            trigger: trigger,
+            ci: [macos_source: [script: "scripts/build_otp.sh", prefix: "project-beam"]]
+          )
+          |> Generator.render_workflow()
 
-      assert yaml =~ ~r|actions/cache@[0-9a-f]{40} # v5|
-      # Build cache key includes the matrix target so each runner has its own
-      assert yaml =~ ~s(key: ${{ runner.os }}-${{ matrix.id }}-mix-)
-    end
-
-    test "release job caches deps separately from build" do
-      yaml = build_config() |> Generator.render_workflow()
-
-      assert yaml =~ ~s(key: ${{ runner.os }}-release-mix-)
+        refute yaml =~ "actions/cache"
+        refute yaml =~ "cache-hit"
+        assert yaml =~ "mix deps.get"
+        assert yaml =~ ~s(run: bash "$TINFOIL_MACOS_SOURCE" "$TINFOIL_MACOS_PREFIX")
+      end
     end
 
     test "workflow adds --draft when github.draft is true" do

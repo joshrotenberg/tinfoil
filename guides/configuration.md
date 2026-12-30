@@ -164,10 +164,12 @@ tinfoil: [
 
 ## How it's loaded
 
-The macOS source toolchain is cached by architecture and the contents of
-its build script. Archive configuration can read `TINFOIL_MACOS_PREFIX`
-during that build, for example to include a dependency's license. Set
-`min_macos` to check the deployment target of the finished executable.
+The generated workflow fetches dependencies and builds configured
+macOS source toolchains fresh on each run. This keeps release artifacts
+independent of shared CI caches. Archive configuration can read
+`TINFOIL_MACOS_PREFIX` during that build, for example to include a
+dependency's license. Set `min_macos` to check the deployment target of
+the finished executable.
 The smoke script runs without a BEAM toolchain installed by Tinfoil and
 receives the build entry's targets in `TINFOIL_TARGETS`.
 
