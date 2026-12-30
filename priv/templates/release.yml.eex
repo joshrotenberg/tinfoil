@@ -77,18 +77,8 @@ jobs:
           elixir-version: "<%= @ci.elixir_version %>"
           otp-version: "<%= @ci.otp_version %>"
 <%= if source = @ci[:macos_source] do %>
-      - name: Cache the macOS source toolchain
-        if: matrix.toolchain == 'macos_source'
-        id: macos-toolchain
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        env:
-          TINFOIL_MACOS_SOURCE: "<%= source.script %>"
-        with:
-          path: ${{ runner.temp }}/<%= source.prefix %>
-          key: <%= @macos_cache_key %>-${{ runner.arch }}-${{ hashFiles(env.TINFOIL_MACOS_SOURCE) }}
-
       - name: Build the macOS source toolchain
-        if: matrix.toolchain == 'macos_source' && steps.macos-toolchain.outputs.cache-hit != 'true'
+        if: matrix.toolchain == 'macos_source'
         env:
           TINFOIL_MACOS_SOURCE: "<%= source.script %>"
           TINFOIL_MACOS_PREFIX: ${{ runner.temp }}/<%= source.prefix %>
@@ -111,16 +101,6 @@ jobs:
           mix local.hex --force
           mix local.rebar --force
 <% end %>
-
-      - name: Cache mix deps, build and the packer
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: |
-            deps
-            _build
-          key: ${{ runner.os }}-${{ matrix.id }}-mix-${{ hashFiles('mix.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ matrix.id }}-mix-
 
       - name: Build, pack and archive
         if: matrix.toolchain != 'alpine'
@@ -253,16 +233,6 @@ jobs:
           pattern: binary-*
           path: artifacts
           merge-multiple: true
-
-      - name: Cache mix deps and build
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: |
-            deps
-            _build
-          key: ${{ runner.os }}-release-mix-${{ hashFiles('mix.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-release-mix-
 
       - name: Install dependencies
         run: mix deps.get
