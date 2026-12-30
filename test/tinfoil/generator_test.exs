@@ -499,6 +499,49 @@ defmodule Tinfoil.GeneratorTest do
       assert sh =~ ~s(DEFAULT_INSTALL_DIR="~/.local/bin")
     end
 
+    @tag :tmp_dir
+    test "installs to the default location under HOME", %{tmp_dir: tmp} do
+      config = build_config(installer: [enabled: true])
+      Generator.write!(config, root: tmp)
+
+      {:ok, triple} = Tinfoil.Packer.host_triple()
+      artifact = Path.join(tmp, "my_cli")
+      File.write!(artifact, "#!/bin/sh\n")
+      archive = Tinfoil.Archive.tar_gz(artifact, :my_cli, "my_cli-1.2.3-#{triple}", tmp)
+      {_, checksum} = Tinfoil.Archive.sha256(archive)
+      File.rename!(checksum, Path.join(tmp, "checksums-sha256.txt"))
+
+      curl = Path.join(tmp, "curl")
+
+      File.write!(curl, """
+      #!/bin/sh
+      case "$#" in
+        2) printf '%s\\n' '{"tag_name":"v1.2.3"}' ;;
+        4) cp "$FIXTURE_DIR/${4##*/}" "$3" ;;
+        *) exit 1 ;;
+      esac
+      """)
+
+      File.chmod!(curl, 0o755)
+      home = Path.join(tmp, "home")
+
+      env = [
+        {"HOME", home},
+        {"PATH", "#{tmp}:#{System.fetch_env!("PATH")}"},
+        {"FIXTURE_DIR", tmp}
+      ]
+
+      {output, status} =
+        System.cmd("bash", ["--posix", Path.join(tmp, "scripts/install.sh")],
+          env: env,
+          stderr_to_stdout: true
+        )
+
+      assert status == 0, output
+      assert output =~ "Checksum OK."
+      assert File.read!(Path.join(home, ".local/bin/my_cli")) == File.read!(artifact)
+    end
+
     test "verifies via the combined checksums-sha256.txt" do
       sh =
         build_config(installer: [enabled: true])

@@ -36,6 +36,55 @@ defmodule Mix.Tasks.Tinfoil.PackTest do
     end
   end
 
+  @tag :tmp_dir
+  test "loads the download dependency when the pack task is already on the code path", %{
+    tmp_dir: tmp
+  } do
+    File.write!(Path.join(tmp, "mix.exs"), """
+    defmodule PackFixture.MixProject do
+      use Mix.Project
+      def project, do: [app: :pack_fixture, version: "0.1.0", deps: [{:req, path: "req"}]]
+    end
+    """)
+
+    File.mkdir_p!(Path.join(tmp, "req/lib"))
+
+    File.write!(Path.join(tmp, "req/mix.exs"), """
+    defmodule ReqFixture.MixProject do
+      use Mix.Project
+      def project, do: [app: :req, version: "0.1.0"]
+    end
+    """)
+
+    File.write!(Path.join(tmp, "req/lib/req.ex"), """
+    defmodule Req.Response do
+      defstruct [:status, :body]
+    end
+
+    defmodule Req do
+      def get(_opts), do: {:ok, %Req.Response{status: 404}}
+    end
+    """)
+
+    env = [
+      {"MIX_ENV", "prod"},
+      {"MIX_ARCHIVES", Path.join(tmp, "archives")},
+      {"MIX_PATH", Path.dirname(:code.which(Pack))},
+      {"TINFOIL_PACKER_PATH", nil},
+      {"TINFOIL_PACKER_BASE_URL", "https://example.invalid"}
+    ]
+
+    {output, status} =
+      System.cmd("mix", ["tinfoil.pack", "--release", "assembled"],
+        cd: tmp,
+        env: env,
+        stderr_to_stdout: true
+      )
+
+    assert status == 1, output
+    assert output =~ "failed with HTTP 404"
+  end
+
   describe "run/1 with a local packer" do
     @describetag :tmp_dir
 
