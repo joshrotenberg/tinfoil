@@ -9,6 +9,8 @@ For a full worked example, see the
 [`tinfoil_demo`](https://github.com/joshrotenberg/tinfoil_demo)
 repo.
 
+Existing 0.2 projects can follow [Migrating from Tinfoil 0.2](migrating_from_02.md).
+
 ## Add the dependency
 
 Add `:tinfoil` to `mix.exs`:
@@ -88,6 +90,7 @@ mix tinfoil.init
 On a fresh `mix new` project, you can skip the manual edits entirely:
 
 ```sh
+mix archive.install hex tinfoil
 mix tinfoil.init --install   # splices dep + starter config into mix.exs, writes lib/<app>/cli.ex
 mix tinfoil.init             # generates the workflow + supporting files
 ```
@@ -121,7 +124,7 @@ the same run.
 
 ## Automating version bumps
 
-Tinfoil's generated workflow only reacts to tag pushes. A typical
+Tinfoil's generated workflow reacts to tag pushes by default. A typical
 next step is adding
 [release-please](https://github.com/googleapis/release-please) to
 open rolling release PRs driven by conventional commits, so tagging

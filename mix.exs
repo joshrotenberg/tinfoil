@@ -94,6 +94,7 @@ defmodule Tinfoil.MixProject do
       extras: [
         "README.md",
         "guides/getting_started.md": [title: "Getting started"],
+        "guides/migrating_from_02.md": [title: "Migrating from Tinfoil 0.2"],
         "guides/configuration.md": [title: "Configuration"],
         "guides/targets.md": [title: "Targets and runners"],
         "guides/distribution.md": [title: "Distribution"],

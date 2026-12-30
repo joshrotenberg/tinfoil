@@ -35,6 +35,20 @@ installer: [
 ]
 ```
 
+## Browser downloads on macOS
+
+A browser download can give the release archive a quarantine attribute
+that carries over to the extracted executable. Gatekeeper may block
+the executable when the publisher ships it without Developer ID
+signing and Apple notarization. The release's SHA-256 manifest and
+provenance attestations let you verify the download. Gatekeeper checks
+Apple signing and notarization separately.
+
+Use the project's documented installer or a signed and notarized build
+when the publisher provides one. If you prefer the browser archive,
+verify it against the publisher's `checksums-sha256.txt` and follow Apple's
+guidance for software you trust. [Safely open apps on your Mac](https://support.apple.com/en-us/102445)
+
 ## Extra files in every archive
 
 `extra_artifacts:` ships additional files alongside the binary
