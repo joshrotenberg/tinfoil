@@ -121,7 +121,7 @@ tar -xzf "$TMP/$ARCHIVE" -C "$TMP"
 
 # Expand ~ in install dir
 case "$INSTALL_DIR" in
-  "~"|"~/"*) INSTALL_DIR="${HOME}${INSTALL_DIR#~}" ;;
+  "~"|"~/"*) INSTALL_DIR="${HOME}${INSTALL_DIR#"~"}" ;;
 esac
 
 mkdir -p "$INSTALL_DIR"

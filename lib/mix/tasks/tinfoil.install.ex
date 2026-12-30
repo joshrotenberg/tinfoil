@@ -57,6 +57,9 @@ defmodule Mix.Tasks.Tinfoil.Install do
   end
 
   defp install do
+    # When Mix finds this task in an archive, the project's dependencies
+    # may not be loaded yet. The download uses the project's copy of Req.
+    Mix.Task.run("deps.loadpaths")
     Mix.shell().info("* downloading the Tinfoil packer #{Packer.version()}")
 
     case Packer.install() do
