@@ -5,10 +5,8 @@ name: Dogfood
 # packaging regressions we hit in 0.2.13 / 0.2.14 / 0.2.15 (templates
 # missing from the archive, priv/ missing from the hex tarball).
 #
-# Scope today: archive install + scaffolding smoke. Doesn't tag a
-# throwaway release or push to a real tap — those side effects are
-# still done manually against tinfoil_demo after each release. Could
-# be extended later if we want tighter coverage.
+# Smoke-test the released package through the Mix archive and as a
+# dependency in tinfoil_demo. Both projects pin the release under test.
 
 on:
   release:
@@ -16,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "tinfoil version to test (e.g. 0.2.15)"
+        description: "tinfoil version to test (e.g. 0.3.0)"
         required: true
 
 permissions:
@@ -25,8 +23,14 @@ permissions:
 jobs:
   archive-install:
     name: mix archive.install + init --install
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: source
+
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
           elixir-version: "1.19"
@@ -70,10 +74,12 @@ jobs:
         run: mix archive.install --force hex tinfoil "$VERSION"
 
       - name: Scaffold a fresh project
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           mix new scratch_cli
-          cd scratch_cli
-          mix tinfoil.init --install
+          elixir source/.github/scripts/pin-dogfood-dependency.exs scratch_cli/mix.exs "$VERSION" new
+          (cd scratch_cli && mix tinfoil.init --install)
 
       - name: Verify scaffolded project compiles cleanly
         working-directory: scratch_cli
@@ -107,12 +113,22 @@ jobs:
 
   tinfoil-demo-smoke:
     name: tinfoil_demo dry-run smoke
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: demo
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          path: source
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
           repository: joshrotenberg/tinfoil_demo
+          path: demo
 
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
@@ -145,16 +161,12 @@ jobs:
           echo "::error::tinfoil $version never showed up on hex"
           exit 1
 
-      - name: Point tinfoil_demo at the new tinfoil version
+      - name: Replace tinfoil_demo's dependency with the exact Hex release
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          version="$VERSION"
-          # Match the current minor prefix — hex dep is already `~> 0.2`
-          # so no change unless the minor bumps. This is a no-op on patch
-          # releases but makes the job correct for a hypothetical 0.3.
-          minor=$(echo "$version" | cut -d. -f1,2)
-          sed -i "s/{:tinfoil,[[:space:]]*\"~>[[:space:]]*[0-9.]*\"/{:tinfoil, \"~> $minor\"/" mix.exs
+          elixir ../source/.github/scripts/pin-dogfood-dependency.exs mix.exs "$VERSION" existing
+          mix deps.unlock tinfoil
           mix deps.get
 
       - name: mix compile --warnings-as-errors
