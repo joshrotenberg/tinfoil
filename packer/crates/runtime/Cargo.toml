@@ -12,7 +12,7 @@ tempfile = "3.27"
 zstd = "0.14"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-object = { version = "0.37.3", default-features = false, features = ["read_core", "elf", "std", "unaligned"] }
+object = { version = "0.41.1", default-features = false, features = ["read_core", "elf", "std", "unaligned"] }
 
 [target.'cfg(windows)'.dependencies]
 object = { version = "0.37.3", default-features = false, features = ["read_core", "pe", "std", "unaligned"] }
