@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-object = { version = "0.37.3", default-features = false, features = ["read", "std"] }
+object = { version = "0.41.1", default-features = false, features = ["read", "std"] }
 tempfile = "3.27"
 walkdir = "3"
 
